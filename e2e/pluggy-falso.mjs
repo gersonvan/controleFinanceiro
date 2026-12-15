@@ -31,6 +31,7 @@ const transacoes = (accountId) => accountId.endsWith("-cc") ? [
   { id: `${accountId}-t2`, description: "PIX RECEBIDO OPEN FINANCE TESTE", amount: 100, date: dia(-2), type: "CREDIT", status: "POSTED" },
   { id: `${accountId}-t3`, description: "PENDENTE OPEN FINANCE TESTE", amount: -9, date: dia(-1), type: "DEBIT", status: "PENDING" },
   { id: `${accountId}-t4`, description: "ANTIGA OPEN FINANCE TESTE", amount: -50, date: dia(-40), type: "DEBIT", status: "POSTED" },
+  { id: `${accountId}-t5`, description: "OUTRA ANTIGA OPEN FINANCE TESTE", amount: -75, date: dia(-45), type: "DEBIT", status: "POSTED" },
 ] : [
   { id: `${accountId}-t1`, description: "LOJA OPEN FINANCE TESTE", amount: -120, date: dia(-2), type: "DEBIT", status: "POSTED", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } },
 ];

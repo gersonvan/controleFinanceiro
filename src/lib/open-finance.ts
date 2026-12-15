@@ -201,3 +201,37 @@ export function situacaoDoItem(item: Pick<ItemPluggy, "status" | "executionStatu
   if (s === "OUTDATED") return { texto: "Desatualizado: o banco não respondeu na última atualização", problema: true };
   return { texto: s ? `Situação: ${s}` : "Conectado", problema: !!item.error };
 }
+
+const DIA = 86_400_000;
+
+/**
+ * Reconhece o que já está no Prumo por extrato ou à mão. O banco descreve diferente no
+ * Open Finance e no extrato, e a data pode andar um ou dois dias (fim de semana): vale
+ * mesma conta, mesmo valor e até 3 dias de diferença, cada lançamento servindo de par
+ * para um só. Só dentro do período que o extrato já cobre (até o último lançamento da
+ * conta): depois dele, uma compra de mesmo valor é compra nova.
+ */
+export function criarConciliador(existentes: { conta: string; data: Date; valor: number }[], tolerancia = 3) {
+  const porConta = new Map<string, { dia: number; centavos: number; usado: boolean }[]>();
+  const fim = new Map<string, number>();
+  for (const l of existentes) {
+    const dia = Math.floor(l.data.getTime() / DIA);
+    porConta.set(l.conta, [...(porConta.get(l.conta) ?? []), { dia, centavos: Math.round(l.valor * 100), usado: false }]);
+    fim.set(l.conta, Math.max(fim.get(l.conta) ?? -Infinity, dia));
+  }
+  /** true = já existe (e o par fica usado). */
+  return (l: { conta: string; data: Date; valor: number }): boolean => {
+    const dia = Math.floor(l.data.getTime() / DIA);
+    const pool = porConta.get(l.conta);
+    if (!pool || dia > fim.get(l.conta)!) return false; // depois do extrato: sem adivinhação
+    const centavos = Math.round(l.valor * 100);
+    let melhor: (typeof pool)[number] | null = null;
+    for (const p of pool) {
+      if (p.usado || p.centavos !== centavos || Math.abs(p.dia - dia) > tolerancia) continue;
+      if (!melhor || Math.abs(p.dia - dia) < Math.abs(melhor.dia - dia)) melhor = p;
+    }
+    if (!melhor) return false;
+    melhor.usado = true;
+    return true;
+  };
+}

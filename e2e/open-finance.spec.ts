@@ -82,7 +82,10 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
   await expect(page.getByRole("status")).toContainText("Tudo em dia");
 
-  // a data continua editável: mais para trás, a próxima sincronização busca o que faltou
+  // a data continua editável: mais para trás, a próxima sincronização busca o que faltou,
+  // menos o que já veio por extrato (outra descrição, um dia de diferença: mesmo valor basta)
+  const diaDoExtrato = new Date(Date.now() - 41 * 86_400_000).toISOString().slice(0, 10);
+  expect((await page.request.post("/api/lancamentos", { data: { data: diaDoExtrato, descricao: "COMPRA LOJA X (extrato)", valor: -50, tipo: "Saída", conta: "Nubank · Débito" } })).status()).toBe(201);
   const maisAntes = new Date(Date.now() - 50 * 86_400_000).toISOString().slice(0, 10);
   await corrente.getByLabel(/a partir de/).fill(maisAntes);
   await expect(corrente).toContainText("busca a partir desta data");
@@ -91,7 +94,9 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await expect(corrente.getByLabel(/a partir de/)).toHaveValue(maisAntes);
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
   await expect(page.getByRole("status")).toContainText("1 lançamento(s) novo(s)");
-  expect((await doOpenFinance(page.request)).map((l) => l.descricao)).toContain("ANTIGA OPEN FINANCE TESTE");
+  const descricoes = (await doOpenFinance(page.request)).map((l) => l.descricao);
+  expect(descricoes).toContain("OUTRA ANTIGA OPEN FINANCE TESTE");
+  expect(descricoes).not.toContain("ANTIGA OPEN FINANCE TESTE");
 
   // rotina diária: só com o segredo, e cada pessoa com a própria Pluggy
   expect((await page.request.get("/api/cron/open-finance")).status()).toBe(401);

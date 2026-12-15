@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  descricaoDaTransacao, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
+  criarConciliador, descricaoDaTransacao, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
   situacaoDoItem, sugerirContaDestino, transacaoParaLancamento, type ContaPluggy, type TransacaoPluggy,
 } from "./open-finance";
 import { proximaPagina } from "./pluggy";
@@ -116,5 +116,28 @@ describe("identidade e situação", () => {
     expect(proximaPagina(ini, "/v2/transactions?after=x")).toBe("/v2/transactions?after=x");
     expect(proximaPagina(ini, "?accountId=a&after=x")).toBe("/v2/transactions?accountId=a&after=x");
     expect(proximaPagina(ini, "cur123")).toBe("/v2/transactions?accountId=a&dateFrom=2026-01-01&after=cur123");
+  });
+});
+
+describe("conciliação com o extrato", () => {
+  const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
+  const extrato = [
+    { conta: "Bradesco · Débito", data: d("2026-11-05"), valor: -3553.12 },
+    { conta: "Bradesco · Débito", data: d("2026-11-21"), valor: -40 },
+    { conta: "Bradesco · Débito", data: d("2026-11-23"), valor: 10 },
+  ];
+  it("mesmo valor com até 3 dias de diferença, cada um só uma vez", () => {
+    const ja = criarConciliador(extrato);
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-05"), valor: -3553.12 })).toBe(true);
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-19"), valor: -40 })).toBe(true); // fim de semana
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-20"), valor: -40 })).toBe(false); // o par já foi usado
+    expect(ja({ conta: "Nubank · Débito", data: d("2026-11-05"), valor: -3553.12 })).toBe(false); // outra conta
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-10"), valor: -99 })).toBe(false); // não está no extrato
+  });
+  it("depois do período do extrato, mesmo valor é lançamento novo", () => {
+    const ja = criarConciliador(extrato);
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-23"), valor: 10 })).toBe(true);
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-12-01"), valor: -40 })).toBe(false);
+    expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-24"), valor: -40 })).toBe(false); // o dia seguinte já é novo
   });
 });

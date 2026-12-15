@@ -11,10 +11,9 @@ import { dadosDoUsuario, escopoDoUsuario } from "./tenant";
 import { carregarMemoriaCategorizacao } from "./memoria";
 import { aplicarPadroes } from "./reembolso-dados";
 import { atualizarSaldoConta } from "./reserva-dados";
-import { chaveLancamento } from "./importacao/arquivo";
 import { ErroPluggy, type ClientePluggy } from "./pluggy";
 import { pluggyDoUsuario } from "./open-finance-dados";
-import { inicioDaBusca, nomeDaContaPluggy, situacaoDoItem, transacaoParaLancamento, type ContaPluggy, type LancamentoDoOpenFinance } from "./open-finance";
+import { criarConciliador, inicioDaBusca, nomeDaContaPluggy, situacaoDoItem, transacaoParaLancamento, type ContaPluggy, type LancamentoDoOpenFinance } from "./open-finance";
 
 export interface ResultadoSincronizacao {
   conexaoId: number;
@@ -83,11 +82,12 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
 
     const [memoria, existentes] = await Promise.all([
       carregarMemoriaCategorizacao(userId),
-      prisma.lancamento.findMany({ where: escopoDoUsuario(userId), select: { data: true, descricao: true, valor: true, idExterno: true } }),
+      prisma.lancamento.findMany({ where: escopoDoUsuario(userId), select: { conta: true, data: true, valor: true, idExterno: true } }),
     ]);
     const ids = new Set(existentes.map((l) => l.idExterno).filter((x): x is string => !!x));
-    // só os que não vieram do Open Finance: duas compras iguais no mesmo dia, com ids diferentes, são duas
-    const chavesDeExtrato = new Set(existentes.filter((l) => !l.idExterno).map(chaveLancamento));
+    // só os que não vieram do Open Finance (extrato ou à mão): duas compras iguais vindas
+    // pelo Open Finance, com ids diferentes, são duas
+    const jaNoExtrato = criarConciliador(existentes.filter((l) => !l.idExterno));
 
     let novosTotal = 0, repetidos = 0;
     const porConta: { conta: string; novos: number }[] = [];
@@ -104,7 +104,7 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
       const lidos = transacoes
         .map((t) => transacaoParaLancamento(t, { conta, contaPluggy, faturas, fonte, memoria }))
         .filter((l): l is LancamentoDoOpenFinance => !!l && l.data.getTime() >= cc.desde!.getTime());
-      const novos = lidos.filter((l) => !ids.has(l.idExterno) && !chavesDeExtrato.has(chaveLancamento(l)));
+      const novos = lidos.filter((l) => !ids.has(l.idExterno) && !jaNoExtrato(l));
       repetidos += lidos.length - novos.length;
 
       if (novos.length > 0) {

@@ -219,7 +219,12 @@ export default function OpenFinance() {
           </div>
           {c.erro && <p className="px-4 sm:px-6 py-2 text-sm text-red-700 bg-red-50" role="alert" data-erro-conexao>{c.erro}</p>}
           <ul>
-            {c.contas.length === 0 && <li className="px-4 sm:px-6 py-3 text-sm text-slate-500">Nenhuma conta encontrada nesta conexão.</li>}
+            {c.contas.length === 0 && (
+              <li className="px-4 sm:px-6 py-3 text-sm text-slate-500" data-conexao-vazia>
+                A Pluggy ainda não mandou as contas desta conexão. Elas costumam chegar em alguns minutos: clique em Sincronizar
+                daqui a pouco. Se continuar vazia, confira em meu.pluggy.ai se esse banco está conectado lá e autorize-o de novo.
+              </li>
+            )}
             {c.contas.map((cc) => (
               <LinhaConta key={cc.id} cc={cc} contasDoUsuario={estado.contasDoUsuario} ocupado={ocupado === `conta-${cc.id}`} onSalvar={salvarConta} />
             ))}
@@ -383,9 +388,8 @@ function LinhaConta({ cc, contasDoUsuario, ocupado, onSalvar }: {
                 : "Daqui em diante só entra o que for desta data em diante; o que já veio antes continua lá."}
               {rascunho.desde < desde && cc.ultimoDeExtrato && rascunho.desde <= cc.ultimoDeExtrato.slice(0, 10) && (
                 <strong className="block text-amber-800" data-aviso-extrato>
-                  Atenção: {cc.conta} já tem lançamentos de extrato ou feitos à mão até {dataCurta(cc.ultimoDeExtrato)}.
-                  O banco costuma descrever as compras de outro jeito, então o que estiver nos dois pode entrar em dobro.
-                  Se for o caso, escolha a data depois de {dataCurta(cc.ultimoDeExtrato)} ou, depois de sincronizar, apague os repetidos.
+                  {cc.conta} já tem lançamentos de extrato ou feitos à mão até {dataCurta(cc.ultimoDeExtrato)}. Até essa data, o Prumo
+                  só traz o que não achar lá (mesmo valor, até 3 dias de diferença); confira depois de sincronizar.
                 </strong>
               )}
             </p>

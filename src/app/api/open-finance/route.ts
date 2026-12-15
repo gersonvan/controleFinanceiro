@@ -158,7 +158,12 @@ export async function POST(req: NextRequest) {
       const existente = await prisma.conexaoBancaria.findUnique({ where: { itemId: d.itemId } });
       if (existente && existente.userId !== userId) return NextResponse.json({ error: "Esta conexão não foi criada por você no Prumo." }, { status: 403 });
       const conexao = existente ?? await prisma.conexaoBancaria.create({ data: dadosDoUsuario(userId, { itemId: d.itemId, clientId: pluggy.clientId }) });
-      await atualizarConexao(userId, conexao.id, pluggy);
+      // no MeuPluggy as contas chegam alguns segundos depois da autorização: espera um pouco
+      for (let tentativa = 0; tentativa < 5; tentativa++) {
+        const { contas } = await atualizarConexao(userId, conexao.id, pluggy);
+        if (contas.length > 0) break;
+        if (tentativa < 4) await new Promise((r) => setTimeout(r, 3000));
+      }
       return NextResponse.json({ id: conexao.id, nova: !existente });
     }
 
