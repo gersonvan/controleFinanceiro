@@ -69,10 +69,18 @@ export function idDoClienteNaPluggy(userId: string, segredo: string): string {
 export const tipoDaContaPluggy = (c: Pick<ContaPluggy, "type">): TipoConta => (c.type === "CREDIT" ? "cartao" : "corrente");
 
 /** "Nubank Ultravioleta · final 1234" */
+const SUBTIPOS: Record<string, { rotulo: string; jaDiz: RegExp }> = {
+  CHECKING_ACCOUNT: { rotulo: "Conta corrente", jaDiz: /corrente/i },
+  SAVINGS_ACCOUNT: { rotulo: "Poupança", jaDiz: /poupan/i },
+};
+
+/** "Banco Bradesco · Poupança · final 3798": o tipo distingue corrente e poupança de mesmo número. */
 export function nomeDaContaPluggy(c: ContaPluggy): string {
   const nome = (c.marketingName || c.name || (c.type === "CREDIT" ? "Cartão" : "Conta")).trim();
+  const sub = c.type !== "CREDIT" && c.subtype ? SUBTIPOS[c.subtype] : undefined;
+  const comTipo = sub && !sub.jaDiz.test(nome) ? `${nome} · ${sub.rotulo}` : nome;
   const final = (c.number ?? "").split("-")[0].replace(/\D/g, "").slice(-4); // sem o dígito verificador
-  return final ? `${nome} · final ${final}` : nome;
+  return final ? `${comTipo} · final ${final}` : comTipo;
 }
 
 export interface ContaDoUsuario { nome: string; banco: string; tipo: string }

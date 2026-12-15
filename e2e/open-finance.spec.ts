@@ -82,6 +82,17 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
   await expect(page.getByRole("status")).toContainText("Tudo em dia");
 
+  // a data continua editável: mais para trás, a próxima sincronização busca o que faltou
+  const maisAntes = new Date(Date.now() - 50 * 86_400_000).toISOString().slice(0, 10);
+  await corrente.getByLabel(/a partir de/).fill(maisAntes);
+  await expect(corrente).toContainText("busca a partir desta data");
+  await corrente.getByRole("button", { name: "Salvar data" }).click();
+  await expect(corrente.getByRole("button", { name: "Salvar data" })).toHaveCount(0);
+  await expect(corrente.getByLabel(/a partir de/)).toHaveValue(maisAntes);
+  await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
+  await expect(page.getByRole("status")).toContainText("1 lançamento(s) novo(s)");
+  expect((await doOpenFinance(page.request)).map((l) => l.descricao)).toContain("ANTIGA OPEN FINANCE TESTE");
+
   // rotina diária: só com o segredo, e cada pessoa com a própria Pluggy
   expect((await page.request.get("/api/cron/open-finance")).status()).toBe(401);
   const rotina = await page.request.get("/api/cron/open-finance", { headers: { Authorization: "Bearer teste-cron" } });
@@ -93,7 +104,7 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await page.getByRole("button", { name: /^Desconectar/ }).click();
   await expect(page.getByRole("status")).toContainText("Banco desconectado");
   await expect(page.locator("[data-conexao]")).toHaveCount(0);
-  expect(await doOpenFinance(page.request)).toHaveLength(3);
+  expect(await doOpenFinance(page.request)).toHaveLength(4);
   // o 400 da chave errada é esperado (o navegador o registra no console)
   expect(erros.filter((e) => !e.includes("status of 400"))).toEqual([]);
 });
@@ -117,6 +128,30 @@ test("cada um só usa a própria Pluggy e ninguém registra a conexão de outra 
   // a Ana registra a dela normalmente; o Bruno não a vê
   expect((await ana.request.post("/api/open-finance", { data: { acao: "conectar", itemId: itemDaAna } })).ok()).toBe(true);
   expect((await (await bruno.request.get("/api/open-finance")).json()).conexoes).toEqual([]);
+
+  // a mesma conta por uma segunda conexão (o banco autorizado de novo): avisa e não deixa duplicar
+  type Cc = { id: number; nome: string; jaVemDe: string | null; sugestao: unknown };
+  const correnteDe = async (i: number): Promise<Cc> => {
+    const j = await (await ana.request.get("/api/open-finance")).json();
+    return (j.conexoes.at(i).contas as Cc[]).find((c) => c.nome.startsWith("Conta Corrente"))!;
+  };
+  const hoje = new Date().toISOString().slice(0, 10);
+  const primeira = await correnteDe(-1);
+  expect((await ana.request.patch("/api/open-finance", { data: { id: primeira.id, conta: "Nubank · Débito", desde: hoje } })).ok()).toBe(true);
+  const outroItem = await criarItem(ana.request);
+  expect((await ana.request.post("/api/open-finance", { data: { acao: "conectar", itemId: outroItem } })).ok()).toBe(true);
+  const repetida = await correnteDe(-1);
+  expect(repetida.id).not.toBe(primeira.id);
+  expect(repetida.jaVemDe).toBeTruthy();
+  expect(repetida.sugestao).toBeNull();
+  const r2 = await ana.request.patch("/api/open-finance", { data: { id: repetida.id, conta: "Nubank · Débito", desde: hoje } });
+  expect(r2.status()).toBe(409);
+  expect((await r2.json()).error).toContain("Não trazer");
+
+  // limpa as conexões da Ana
+  for (const c of (await (await ana.request.get("/api/open-finance")).json()).conexoes) {
+    expect((await ana.request.delete(`/api/open-finance?conexao=${c.id}`)).ok()).toBe(true);
+  }
   await ana.close();
   await bruno.close();
 });

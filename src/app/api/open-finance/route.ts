@@ -28,6 +28,9 @@ const semPermissao = () => NextResponse.json(
   { status: 403 },
 );
 
+// mesma conta = mesmo nome de origem (banco, tipo e final do número) e mesmo tipo
+const chaveDaConta = (cc: { nomeOrigem: string; tipoOrigem: string }) => `${cc.tipoOrigem}|${cc.nomeOrigem}`;
+
 function respostaDeErro(e: unknown) {
   if (e instanceof ErroPluggy) return NextResponse.json({ error: e.message }, { status: e.status === 409 ? 409 : 502 });
   throw e;
@@ -42,7 +45,7 @@ export async function GET() {
   if (!userId) return semPermissao();
 
   await garantirContas(userId);
-  const [credencial, conexoes, contas, ultimos] = await Promise.all([
+  const [credencial, conexoes, contas, ultimos, ultimosDeExtrato] = await Promise.all([
     credencialPublica(userId),
     prisma.conexaoBancaria.findMany({
       where: escopoDoUsuario(userId), orderBy: { id: "asc" },
@@ -50,10 +53,19 @@ export async function GET() {
     }),
     prisma.conta.findMany({ where: escopoDoUsuario(userId), select: { nome: true, banco: true, tipo: true }, orderBy: { nome: "asc" } }),
     prisma.lancamento.groupBy({ by: ["conta"], where: escopoDoUsuario(userId), _max: { data: true } }),
+    // o que veio por extrato ou à mão: trazer o Open Finance de antes disso pode duplicar
+    prisma.lancamento.groupBy({ by: ["conta"], where: escopoDoUsuario(userId, { idExterno: null }), _max: { data: true } }),
   ]);
+  const ultimoDeExtrato = new Map(ultimosDeExtrato.map((u) => [u.conta, u._max.data]));
   const ultimoPorConta = new Map(ultimos.map((u) => [u.conta, u._max.data]));
   const hoje = new Date();
 
+  const ativasPorNome = new Map<string, { id: number; conexao: string }[]>();
+  for (const c of conexoes) for (const cc of c.contas) {
+    if (!cc.conta || cc.ignorar) continue;
+    const k = chaveDaConta(cc);
+    ativasPorNome.set(k, [...(ativasPorNome.get(k) ?? []), { id: cc.id, conexao: c.instituicao }]);
+  }
   return NextResponse.json({
     ativado: cofreConfigurado(),
     credencial, // nunca o secret: só o CLIENT_ID, os 4 últimos caracteres e quando foi salva
@@ -63,14 +75,18 @@ export async function GET() {
       sincronizadaEm: c.sincronizadaEm, criadaEm: c.createdAt,
       contas: c.contas.map((cc) => {
         const tipo = tipoDaContaPluggy({ type: cc.tipoOrigem });
+        // a mesma conta já vem por outra conexão (ex.: o banco autorizado de novo no MeuPluggy)
+        const jaVemDe = cc.conta || cc.ignorar ? null : (ativasPorNome.get(chaveDaConta(cc))?.find((o) => o.id !== cc.id)?.conexao ?? null);
         // sugestões só para quem ainda não escolheu
-        const sugestao = cc.conta ? null
+        const sugestao = cc.conta || jaVemDe ? null
           : sugerirContaDestino({ id: cc.accountId, type: cc.tipoOrigem, name: cc.nomeOrigem }, c.instituicao, contas);
         const destino = cc.conta ?? sugestao?.conta ?? null;
         return {
           id: cc.id, nome: cc.nomeOrigem, tipo, saldo: cc.saldo, conta: cc.conta, ignorar: cc.ignorar,
           desde: cc.desde, sincronizadaEm: cc.sincronizadaEm,
           sugestao: sugestao ? { conta: sugestao.conta, nova: sugestao.nova } : null,
+          jaVemDe,
+          ultimoDeExtrato: destino ? ultimoDeExtrato.get(destino) ?? null : null,
           desdeSugerido: cc.desde ?? desdeSugerido(destino ? ultimoPorConta.get(destino) ?? null : null, hoje),
         };
       }),
@@ -188,6 +204,17 @@ export async function PATCH(req: NextRequest) {
       const dados = interpretarNomeAntigo(conta, tipo);
       await prisma.conta.create({ data: dadosDoUsuario(userId, { nome: conta, banco: dados.banco, tipo: dados.tipo, apelido: dados.apelido }) });
     }
+  }
+
+  // ativar uma conta que já vem por outra conexão traria tudo em dobro
+  const ficaAtiva = (conta ?? cc.conta) && !(ignorar ?? cc.ignorar);
+  const estavaAtiva = cc.conta && !cc.ignorar;
+  if (ficaAtiva && !estavaAtiva) {
+    const outra = await prisma.contaConectada.findFirst({
+      where: escopoDoUsuario(userId, { id: { not: cc.id }, nomeOrigem: cc.nomeOrigem, tipoOrigem: cc.tipoOrigem, ignorar: false, conta: { not: null } }),
+      include: { conexao: { select: { instituicao: true } } },
+    });
+    if (outra) return NextResponse.json({ error: `Esta conta já vem pela conexão ${outra.conexao.instituicao} (para ${outra.conta}). Escolha "Não trazer" aqui para não duplicar os lançamentos.` }, { status: 409 });
   }
 
   const mudouDestino = (conta !== undefined && conta !== cc.conta) || (desde !== undefined && new Date(`${desde}T00:00:00.000Z`).getTime() !== cc.desde?.getTime());

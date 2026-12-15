@@ -127,9 +127,18 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
         porConta.push({ conta, novos: criados.length });
         await aplicarPadroes(userId, criados.filter((c) => c.valor > 0).map((c) => c.id));
       }
-      // saldo da conta corrente vai para a Reserva, como na importação de extrato
-      if (!cartao && typeof contaPluggy.balance === "number") await atualizarSaldoConta(userId, conta, contaPluggy.balance, hoje);
       await prisma.contaConectada.update({ where: { id: cc.id }, data: { sincronizadaEm: hoje } });
+    }
+
+    // saldo vai para a Reserva, como na importação de extrato: a soma de todas as contas
+    // conectadas (de qualquer conexão) que vão para o mesmo destino, ex. corrente + poupança
+    const destinos = [...new Set(ativas.filter((c) => c.tipoOrigem !== "CREDIT").map((c) => c.conta!))];
+    for (const destino of destinos) {
+      const saldos = await prisma.contaConectada.findMany({
+        where: escopoDoUsuario(userId, { conta: destino, ignorar: false, NOT: { tipoOrigem: "CREDIT" } }), select: { saldo: true },
+      });
+      const comSaldo = saldos.filter((s) => s.saldo !== null);
+      if (comSaldo.length) await atualizarSaldoConta(userId, destino, Math.round(comSaldo.reduce((a, s) => a + s.saldo!, 0) * 100) / 100, hoje);
     }
 
     await prisma.conexaoBancaria.update({ where: { id: conexao.id }, data: { sincronizadaEm: hoje } });

@@ -74,6 +74,10 @@ describe("contas conectadas", () => {
   it("nome com final do número", () => {
     expect(nomeDaContaPluggy(corrente)).toBe("Conta Corrente · final 2345");
     expect(nomeDaContaPluggy({ ...cartao, marketingName: "Nubank Ultravioleta" })).toBe("Nubank Ultravioleta · final 5555");
+    // corrente e poupança com o mesmo número: o tipo diferencia
+    const bradesco = { id: "b", type: "BANK", name: "Banco Bradesco", number: "1234/3798-0" };
+    expect(nomeDaContaPluggy({ ...bradesco, subtype: "CHECKING_ACCOUNT" })).toBe("Banco Bradesco · Conta corrente · final 3798");
+    expect(nomeDaContaPluggy({ ...bradesco, subtype: "SAVINGS_ACCOUNT" })).toBe("Banco Bradesco · Poupança · final 3798");
   });
 
   it("desde: dia seguinte ao último lançamento, ou os últimos 12 meses", () => {

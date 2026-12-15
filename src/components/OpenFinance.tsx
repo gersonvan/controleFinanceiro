@@ -12,6 +12,7 @@ interface ContaConectada {
   id: number; nome: string; tipo: "corrente" | "cartao"; saldo: number | null;
   conta: string | null; ignorar: boolean; desde: string | null; sincronizadaEm: string | null;
   sugestao: { conta: string; nova: boolean } | null; desdeSugerido: string;
+  jaVemDe: string | null; ultimoDeExtrato: string | null;
 }
 interface Conexao {
   id: number; instituicao: string; status: string; erro: string | null;
@@ -25,6 +26,14 @@ interface Estado {
   conexoes: Conexao[];
 }
 interface Resultado { conexaoId: number; instituicao: string; novos: number; repetidos: number; erro: string | null }
+
+// os erros do widget vêm como códigos da Pluggy
+function mensagemDoWidget(codigo?: string): string {
+  if (codigo?.includes("ITEM_USER_ALREADY_EXISTS")) {
+    return "Essa conexão já existe na sua Pluggy. Para trazer outro banco, conecte-o primeiro em meu.pluggy.ai e depois use \"+ Conectar banco\" de novo, autorizando esse banco.";
+  }
+  return codigo || "A conexão não foi concluída.";
+}
 
 const dataCurta = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { timeZone: "UTC" });
 const quando = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -86,7 +95,7 @@ export default function OpenFinance() {
             resolve();
           } catch (e) { reject(e); }
         },
-        onError: (e: { message?: string }) => reject(new Error(e?.message || "A conexão não foi concluída.")),
+        onError: (e: { message?: string }) => reject(new Error(mensagemDoWidget(e?.message))),
         onClose: () => resolve(),
       });
       void widget.init().catch(reject);
@@ -316,6 +325,11 @@ function LinhaConta({ cc, contasDoUsuario, ocupado, onSalvar }: {
         {cc.saldo !== null && cc.tipo === "corrente" && <span className="text-sm text-slate-600">saldo {fmt(cc.saldo)}</span>}
       </div>
 
+      {pendente && cc.jaVemDe && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2" data-ja-vem-de>
+          Parece a mesma conta que já vem pela conexão {cc.jaVemDe}. Escolha &quot;Não trazer&quot; para não duplicar os lançamentos.
+        </p>
+      )}
       {pendente ? (
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-xs text-slate-600 flex flex-col gap-1">
@@ -348,9 +362,33 @@ function LinhaConta({ cc, contasDoUsuario, ocupado, onSalvar }: {
             {compativeis.map((u) => <option key={u.nome} value={u.nome}>{u.nome}</option>)}
           </select>
           {!cc.ignorar && cc.desde && (
-            <span className="text-xs text-slate-500">
-              desde {dataCurta(cc.desde)}{cc.sincronizadaEm ? ` · sincronizada ${quando(cc.sincronizadaEm)}` : ""}
-            </span>
+            <>
+              <label className="text-xs text-slate-500 flex items-center gap-1">
+                desde
+                <input type="date" value={rascunho.desde} disabled={ocupado} className="text-xs py-1"
+                  onChange={(e) => setRascunho((r) => ({ ...r, desde: e.target.value }))} aria-label={`Sincronizar ${cc.nome} a partir de`} />
+              </label>
+              {rascunho.desde && rascunho.desde !== desde ? (
+                <>
+                  <button className="btn btn-primary text-xs py-1" disabled={ocupado} onClick={() => onSalvar(cc, { desde: rascunho.desde })}>Salvar data</button>
+                  <button className="btn btn-secondary text-xs py-1" disabled={ocupado} onClick={() => setRascunho((r) => ({ ...r, desde }))}>Cancelar</button>
+                </>
+              ) : cc.sincronizadaEm && <span className="text-xs text-slate-500">sincronizada {quando(cc.sincronizadaEm)}</span>}
+            </>
+          )}
+          {rascunho.desde && rascunho.desde !== desde && (
+            <p className="basis-full text-xs text-slate-500">
+              {rascunho.desde < desde
+                ? "Na próxima sincronização o Prumo busca a partir desta data; o que já veio pelo Open Finance não se repete."
+                : "Daqui em diante só entra o que for desta data em diante; o que já veio antes continua lá."}
+              {rascunho.desde < desde && cc.ultimoDeExtrato && rascunho.desde <= cc.ultimoDeExtrato.slice(0, 10) && (
+                <strong className="block text-amber-800" data-aviso-extrato>
+                  Atenção: {cc.conta} já tem lançamentos de extrato ou feitos à mão até {dataCurta(cc.ultimoDeExtrato)}.
+                  O banco costuma descrever as compras de outro jeito, então o que estiver nos dois pode entrar em dobro.
+                  Se for o caso, escolha a data depois de {dataCurta(cc.ultimoDeExtrato)} ou, depois de sincronizar, apague os repetidos.
+                </strong>
+              )}
+            </p>
           )}
         </div>
       )}

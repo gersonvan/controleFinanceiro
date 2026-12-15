@@ -82,11 +82,13 @@ export function clientePluggy(cred: ChavesPluggy) {
     /** Confere as chaves (POST /auth). */
     testar: async () => { await apiKey(true); },
 
-    /** Token de 30 min para abrir o widget; o item criado carrega o clientUserId. */
+    /** Token de 30 min para abrir o widget; o item criado carrega o clientUserId. Sem
+     *  avoidDuplicates: no MeuPluggy cada banco é uma autorização (um item) própria, e
+     *  com ele a segunda dava ITEM_USER_ALREADY_EXISTS; conta repetida é barrada no Prumo. */
     async connectToken(clientUserId: string, itemId?: string): Promise<string> {
       const j = await chamar<{ accessToken: string }>("/connect_token", {
         method: "POST",
-        body: JSON.stringify({ ...(itemId ? { itemId } : {}), options: { clientUserId, avoidDuplicates: true } }),
+        body: JSON.stringify({ ...(itemId ? { itemId } : {}), options: { clientUserId } }),
       }, "Não foi possível abrir a conexão com a Pluggy");
       return j.accessToken;
     },
