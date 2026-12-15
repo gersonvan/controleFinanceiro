@@ -82,7 +82,7 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
 
     const [memoria, existentes] = await Promise.all([
       carregarMemoriaCategorizacao(userId),
-      prisma.lancamento.findMany({ where: escopoDoUsuario(userId), select: { conta: true, data: true, valor: true, idExterno: true } }),
+      prisma.lancamento.findMany({ where: escopoDoUsuario(userId), select: { conta: true, data: true, valor: true, mesReferencia: true, idExterno: true } }),
     ]);
     const ids = new Set(existentes.map((l) => l.idExterno).filter((x): x is string => !!x));
     // só os que não vieram do Open Finance (extrato ou à mão): duas compras iguais vindas
@@ -104,7 +104,9 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
       const lidos = transacoes
         .map((t) => transacaoParaLancamento(t, { conta, contaPluggy, faturas, fonte, memoria }))
         .filter((l): l is LancamentoDoOpenFinance => !!l && l.data.getTime() >= cc.desde!.getTime());
-      const novos = lidos.filter((l) => !ids.has(l.idExterno) && !jaNoExtrato(l));
+      const novos = lidos.filter(
+        (l) => !ids.has(l.idExterno) && !jaNoExtrato({ ...l, fatura: cartao ? l.mesReferencia : null }),
+      );
       repetidos += lidos.length - novos.length;
 
       if (novos.length > 0) {

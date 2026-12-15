@@ -140,4 +140,17 @@ describe("conciliação com o extrato", () => {
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-12-01"), valor: -40 })).toBe(false);
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-24"), valor: -40 })).toBe(false); // o dia seguinte já é novo
   });
+  it("no cartão, a parcela da mesma fatura é a mesma, mesmo com a data da compra no extrato", () => {
+    const fatura = [
+      { conta: "C6 · Crédito", data: d("2026-03-12"), valor: -54.9, mesReferencia: d("2026-11-01") }, // GRAN (8/12)
+      { conta: "C6 · Crédito", data: d("2026-10-22"), valor: -431.54, mesReferencia: d("2026-11-01") },
+      { conta: "C6 · Débito", data: d("2026-11-01"), valor: -20, mesReferencia: d("2026-11-01") },
+    ];
+    const ja = criarConciliador(fatura);
+    expect(ja({ conta: "C6 · Crédito", data: d("2026-10-13"), valor: -54.9, fatura: d("2026-11-01") })).toBe(true);
+    expect(ja({ conta: "C6 · Crédito", data: d("2026-10-13"), valor: -54.9, fatura: d("2026-11-01") })).toBe(false); // já usada
+    expect(ja({ conta: "C6 · Crédito", data: d("2026-10-13"), valor: -431.54, fatura: d("2026-10-01") })).toBe(false); // outra fatura
+    // fora do cartão, o mês não basta: precisa da data perto
+    expect(ja({ conta: "C6 · Débito", data: d("2026-10-15"), valor: -20 })).toBe(false);
+  });
 });

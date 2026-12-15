@@ -208,30 +208,46 @@ const DIA = 86_400_000;
  * Reconhece o que já está no Prumo por extrato ou à mão. O banco descreve diferente no
  * Open Finance e no extrato, e a data pode andar um ou dois dias (fim de semana): vale
  * mesma conta, mesmo valor e até 3 dias de diferença, cada lançamento servindo de par
- * para um só. Só dentro do período que o extrato já cobre (até o último lançamento da
- * conta): depois dele, uma compra de mesmo valor é compra nova.
+ * para um só. No cartão, a parcela vem no Open Finance com a data da fatura e no extrato
+ * com a data da compra: ali também vale mesmo valor na mesma fatura (mês de referência).
+ * Só dentro do período que o extrato já cobre (até o último lançamento da conta): depois
+ * dele, uma compra de mesmo valor é compra nova.
  */
-export function criarConciliador(existentes: { conta: string; data: Date; valor: number }[], tolerancia = 3) {
-  const porConta = new Map<string, { dia: number; centavos: number; usado: boolean }[]>();
+export function criarConciliador(
+  existentes: { conta: string; data: Date; valor: number; mesReferencia?: Date | null }[],
+  tolerancia = 3,
+) {
+  type Par = { dia: number; centavos: number; mes: number | null; usado: boolean };
+  const porConta = new Map<string, Par[]>();
   const fim = new Map<string, number>();
   for (const l of existentes) {
     const dia = Math.floor(l.data.getTime() / DIA);
-    porConta.set(l.conta, [...(porConta.get(l.conta) ?? []), { dia, centavos: Math.round(l.valor * 100), usado: false }]);
+    const mes = l.mesReferencia ? mesDe(l.mesReferencia) : null;
+    porConta.set(l.conta, [...(porConta.get(l.conta) ?? []), { dia, centavos: Math.round(l.valor * 100), mes, usado: false }]);
     fim.set(l.conta, Math.max(fim.get(l.conta) ?? -Infinity, dia));
   }
-  /** true = já existe (e o par fica usado). */
-  return (l: { conta: string; data: Date; valor: number }): boolean => {
+  /** true = já existe (e o par fica usado). `fatura` só para lançamentos de cartão. */
+  return (l: { conta: string; data: Date; valor: number; fatura?: Date | null }): boolean => {
     const dia = Math.floor(l.data.getTime() / DIA);
     const pool = porConta.get(l.conta);
     if (!pool || dia > fim.get(l.conta)!) return false; // depois do extrato: sem adivinhação
     const centavos = Math.round(l.valor * 100);
-    let melhor: (typeof pool)[number] | null = null;
-    for (const p of pool) {
-      if (p.usado || p.centavos !== centavos || Math.abs(p.dia - dia) > tolerancia) continue;
+    const livres = pool.filter((p) => !p.usado && p.centavos === centavos);
+    let melhor: Par | null = null;
+    for (const p of livres) {
+      if (Math.abs(p.dia - dia) > tolerancia) continue;
       if (!melhor || Math.abs(p.dia - dia) < Math.abs(melhor.dia - dia)) melhor = p;
+    }
+    if (!melhor && l.fatura) {
+      const mes = mesDe(l.fatura);
+      melhor = livres.find((p) => p.mes === mes) ?? null;
     }
     if (!melhor) return false;
     melhor.usado = true;
     return true;
   };
+}
+
+function mesDe(d: Date): number {
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
 }
