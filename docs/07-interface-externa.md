@@ -52,6 +52,11 @@ Todas as rotas são Next.js API Routes (App Router). A autenticação é obrigat
 | `GET` | `/api/reembolsos/parecidos` | Pix do mesmo pagador ainda sem divisão com o gasto que o padrão sugere para cada um | `src/app/api/reembolsos/parecidos/route.ts` |
 | `POST` | `/api/reembolsos/aplicar` | Divide pelos padrões os Pix informados (`entradaIds`); devolve `vinculados` | `src/app/api/reembolsos/aplicar/route.ts` |
 | `GET` | `/api/planejamento/historico` | Resumo do histórico por categoria (12 meses fechados; médias sobre os 6 últimos) para sugerir valores na Fotografia do mês | `src/app/api/planejamento/historico/route.ts` |
+| `GET` | `/api/open-finance` | Conexões Open Finance (Pluggy) do dono das finanças, contas conectadas com destino, data e sugestões; `ativado` (há `OPEN_FINANCE_CHAVE`) e `credencial` (CLIENT_ID e 4 últimos do secret, nunca o secret) | `src/app/api/open-finance/route.ts` |
+| `POST` | `/api/open-finance` | `acao`: `credencial` (`clientId`, `clientSecret` da própria Pluggy; conferidas e guardadas com o secret cifrado), `removerCredencial`, `token` (connect token do widget; 409 sem a própria Pluggy), `conectar` (`itemId`; 403 se o item não foi criado para a pessoa), `sincronizar` (`conexaoId?`) | `src/app/api/open-finance/route.ts` |
+| `PATCH` | `/api/open-finance` | Destino de uma conta conectada (`id`, `conta`, `desde` AAAA-MM-DD, `ignorar`) | `src/app/api/open-finance/route.ts` |
+| `DELETE` | `/api/open-finance?conexao=` | Desconecta: apaga o item na Pluggy e a conexão (lançamentos ficam) | `src/app/api/open-finance/route.ts` |
+| `GET` | `/api/cron/open-finance` | Rotina diária (Vercel Cron); exige `Authorization: Bearer CRON_SECRET`; devolve só contagens | `src/app/api/cron/open-finance/route.ts` |
 | `GET` | `/api/planejamento/realizado` | Planejado × realizado por categoria para `ano`/`mes` (padrão: mês atual); exclui `CATEGORIAS_NEUTRAS`; lista gastos não planejados | `src/app/api/planejamento/realizado/route.ts:37` |
 
 ## Parâmetros de filtro — GET /api/lancamentos

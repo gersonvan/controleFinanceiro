@@ -1,0 +1,122 @@
+// Open Finance contra a Pluggy falsa (e2e/pluggy-falso.mjs): cada pessoa cadastra a
+// própria Pluggy, conecta, escolhe para onde vai cada conta, sincroniza sem repetir; a
+// rotina diária pede segredo; desconectar mantém os lançamentos. O widget da Pluggy
+// não roda aqui: o teste pede o token e cria o item na Pluggy falsa, como o widget faria.
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { entrar, vigiarErros } from "./ajuda";
+
+const PLUGGY = "http://localhost:3199";
+// aplicações fictícias da Pluggy falsa
+const APP = {
+  Ana: { clientId: "teste-ana-client", clientSecret: "teste-ana-segredo" },
+  Bruno: { clientId: "teste-bruno-client", clientSecret: "teste-bruno-segredo" },
+};
+
+async function cadastrarPluggy(page: Page, quem: "Ana" | "Bruno") {
+  const r = await page.request.post("/api/open-finance", { data: { acao: "credencial", ...APP[quem] } });
+  expect(r.ok()).toBe(true);
+}
+
+async function criarItem(request: APIRequestContext): Promise<string> {
+  const r = await request.post("/api/open-finance", { data: { acao: "token" } });
+  expect(r.ok()).toBe(true);
+  const { accessToken } = await r.json();
+  const { id } = await (await request.post(`${PLUGGY}/__teste/item`, { data: { accessToken } })).json();
+  return id;
+}
+
+const doOpenFinance = async (request: APIRequestContext) => {
+  const j = await (await request.get("/api/lancamentos?busca=OPEN FINANCE TESTE&page=1&limit=50")).json();
+  return (j.lancamentos as { descricao: string; valor: number; tipo: string; conta: string }[])
+    .sort((a, b) => a.descricao.localeCompare(b.descricao));
+};
+
+test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta", async ({ page }) => {
+  const erros = vigiarErros(page);
+  await entrar(page, "Ana");
+  await page.goto("/configuracoes/open-finance");
+
+  // sem chaves: só o passo a passo; chave errada é recusada pela Pluggy
+  const form = page.locator('[data-sua-pluggy="formulario"]');
+  await expect(form).toContainText("Primeiro, cadastre a sua Pluggy");
+  await expect(page.getByRole("button", { name: "+ Conectar banco" })).toHaveCount(0);
+  await form.getByLabel("CLIENT_ID").fill(APP.Ana.clientId);
+  await form.getByLabel("CLIENT_SECRET").fill("segredo-errado");
+  await form.getByRole("button", { name: "Salvar e conferir" }).click();
+  await expect(page.locator("[data-open-finance] [role=alert]")).toContainText("não foram aceitos");
+  await form.getByLabel("CLIENT_SECRET").fill(APP.Ana.clientSecret);
+  await form.getByRole("button", { name: "Salvar e conferir" }).click();
+  await expect(page.locator('[data-sua-pluggy="configurada"]')).toContainText("secret terminando em redo");
+  // o secret nunca volta da API
+  expect(await (await page.request.get("/api/open-finance")).text()).not.toContain(APP.Ana.clientSecret);
+
+  const itemId = await criarItem(page.request);
+  expect((await page.request.post("/api/open-finance", { data: { acao: "conectar", itemId } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.locator("[data-pendentes]")).toContainText("2 contas esperam");
+  // só o que veio depois desta data entra (a transação de 40 dias atrás fica de fora)
+  const desde = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+
+  // escolha explícita: outros testes podem criar uma segunda conta do Nubank, e aí não há sugestão
+  // (a sugestão é coberta em src/lib/open-finance.test.ts)
+  const corrente = page.locator('[data-conta-conectada^="Conta Corrente"]');
+  await corrente.getByRole("combobox").selectOption("Nubank · Débito");
+  await corrente.getByLabel(/a partir de/).fill(desde);
+  await corrente.getByRole("button", { name: "Confirmar" }).click();
+  const cartao = page.locator('[data-conta-conectada^="Ultravioleta"]');
+  await cartao.getByRole("combobox").selectOption("Nubank · Crédito");
+  await cartao.getByLabel(/a partir de/).fill(desde);
+  await cartao.getByRole("button", { name: "Confirmar" }).click();
+  await expect(page.locator("[data-pendentes]")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
+  await expect(page.getByRole("status")).toContainText("3 lançamento(s) novo(s)");
+  // pendente e antiga não entram; parcela na descrição; cartão na conta de crédito
+  expect(await doOpenFinance(page.request)).toEqual([
+    expect.objectContaining({ descricao: "LOJA OPEN FINANCE TESTE (2/3)", valor: -120, tipo: "Saída", conta: "Nubank · Crédito" }),
+    expect.objectContaining({ descricao: "PADARIA OPEN FINANCE TESTE", valor: -25.5, tipo: "Saída", conta: "Nubank · Débito" }),
+    expect.objectContaining({ descricao: "PIX RECEBIDO OPEN FINANCE TESTE", valor: 100, tipo: "Entrada", conta: "Nubank · Débito" }),
+  ]);
+
+  // de novo: nada se repete
+  await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
+  await expect(page.getByRole("status")).toContainText("Tudo em dia");
+
+  // rotina diária: só com o segredo, e cada pessoa com a própria Pluggy
+  expect((await page.request.get("/api/cron/open-finance")).status()).toBe(401);
+  const rotina = await page.request.get("/api/cron/open-finance", { headers: { Authorization: "Bearer teste-cron" } });
+  expect(rotina.ok()).toBe(true);
+  expect(await rotina.json()).toMatchObject({ ok: true, novos: 0, comErro: 0 });
+
+  // desconectar: a conexão sai, os lançamentos ficam
+  page.once("dialog", (d) => void d.accept());
+  await page.getByRole("button", { name: /^Desconectar/ }).click();
+  await expect(page.getByRole("status")).toContainText("Banco desconectado");
+  await expect(page.locator("[data-conexao]")).toHaveCount(0);
+  expect(await doOpenFinance(page.request)).toHaveLength(3);
+  // o 400 da chave errada é esperado (o navegador o registra no console)
+  expect(erros.filter((e) => !e.includes("status of 400"))).toEqual([]);
+});
+
+test("cada um só usa a própria Pluggy e ninguém registra a conexão de outra pessoa", async ({ browser }) => {
+  const ana = await browser.newPage();
+  await entrar(ana, "Ana");
+  await cadastrarPluggy(ana, "Ana");
+  const itemDaAna = await criarItem(ana.request);
+
+  const bruno = await browser.newPage();
+  await entrar(bruno, "Bruno");
+  // sem a própria Pluggy, o Bruno não conecta nada (nem pela Pluggy da Ana)
+  expect((await bruno.request.post("/api/open-finance", { data: { acao: "token" } })).status()).toBe(409);
+  // com a dele, o item da Ana não existe para ele
+  await cadastrarPluggy(bruno, "Bruno");
+  const r = await bruno.request.post("/api/open-finance", { data: { acao: "conectar", itemId: itemDaAna } });
+  expect(r.status()).toBe(403);
+  expect((await (await bruno.request.get("/api/open-finance")).json()).conexoes).toEqual([]);
+
+  // a Ana registra a dela normalmente; o Bruno não a vê
+  expect((await ana.request.post("/api/open-finance", { data: { acao: "conectar", itemId: itemDaAna } })).ok()).toBe(true);
+  expect((await (await bruno.request.get("/api/open-finance")).json()).conexoes).toEqual([]);
+  await ana.close();
+  await bruno.close();
+});

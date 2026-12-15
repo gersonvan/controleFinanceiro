@@ -21,6 +21,8 @@ export function montarCSP(nonce: string, dev = process.env.NODE_ENV === "develop
     `connect-src 'self'${dev ? " ws: wss:" : ""}`, // HMR em dev
     // o botão de login é um Server Action redirecionado ao Google; o Chrome aplica form-action ao redirect
     "form-action 'self' https://accounts.google.com",
+    // widget de conexão do Open Finance (Pluggy Connect) abre num iframe
+    "frame-src https://connect.pluggy.ai",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "object-src 'none'",

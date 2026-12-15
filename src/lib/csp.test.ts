@@ -23,6 +23,11 @@ describe("CSP com nonce", () => {
     expect(montarCSP("n", false)).not.toContain("ws:");
   });
 
+  it("iframe só do widget do Open Finance (Pluggy Connect)", () => {
+    const frames = montarCSP("n", false).split("; ").find((d) => d.startsWith("frame-src"));
+    expect(frames).toBe("frame-src https://connect.pluggy.ai");
+  });
+
   it("nonce novo a cada requisição", () => {
     const a = gerarNonce(), b = gerarNonce();
     expect(a).not.toBe(b);

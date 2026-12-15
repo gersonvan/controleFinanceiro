@@ -12,8 +12,10 @@ const { auth } = NextAuth(authConfig);
 export default auth((req) => {
   const pathname = req.nextUrl.pathname;
   const ehLogin = pathname === "/login" || pathname.startsWith("/login/");
+  // rotinas agendadas (Vercel Cron) não têm sessão: a rota confere o CRON_SECRET
+  const ehRotina = pathname.startsWith("/api/cron/");
 
-  if (!req.auth && !ehLogin) {
+  if (!req.auth && !ehLogin && !ehRotina) {
     return NextResponse.redirect(new URL("/login", req.url));
   }
 

@@ -1,0 +1,195 @@
+// Open Finance pela Pluggy (MeuPluggy): o que vem da API vira lançamento do Prumo.
+// Só funções puras aqui (testadas em open-finance.test.ts); as chamadas à API ficam
+// em lib/pluggy.ts e a sincronização em lib/open-finance-sync.ts.
+//
+// Regras:
+// - Direção pelo campo type da Pluggy: CREDIT entra, DEBIT sai (nos cartões, compra é
+//   DEBIT e pagamento/estorno é CREDIT). O sinal de amount só vale se type faltar.
+// - Só transações confirmadas (POSTED): uma pendente pode mudar de id ao confirmar.
+// - Cartão conta no mês da fatura (vencimento), como na importação de fatura.
+// - Categoria pela Memória Local e pelas regras de sempre (mapearCategoria); a
+//   categoria da Pluggy não é aplicada.
+import { createHmac } from "node:crypto";
+import { mapearCategoria, type FonteMemoria } from "./categorias";
+import { categoriaNaFatura, type LancamentoImportado } from "./importacao/tipos";
+import { sugerirMesReferencia } from "./importacao/mes-referencia";
+import { interpretarNomeAntigo, nomeDaConta } from "./bancos";
+import type { TipoConta } from "./financas";
+
+// ── Formato da API da Pluggy (só os campos usados) ──────────────────────────
+export interface ContaPluggy {
+  id: string;
+  type: "BANK" | "CREDIT" | string;
+  subtype?: string | null;
+  name?: string | null;
+  marketingName?: string | null;
+  number?: string | null;
+  balance?: number | null;
+  creditData?: { balanceDueDate?: string | null; balanceCloseDate?: string | null } | null;
+}
+
+export interface TransacaoPluggy {
+  id: string;
+  description?: string | null;
+  descriptionRaw?: string | null;
+  amount: number;
+  amountInAccountCurrency?: number | null;
+  date: string;
+  type?: "DEBIT" | "CREDIT" | string | null;
+  status?: "POSTED" | "PENDING" | string | null;
+  creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null; billId?: string | null } | null;
+}
+
+export interface FaturaPluggy {
+  id: string;
+  dueDate: string;
+  billClosingDate?: string | null;
+}
+
+export interface ItemPluggy {
+  id: string;
+  clientUserId?: string | null;
+  status?: string | null;
+  executionStatus?: string | null;
+  error?: { code?: string; message?: string } | null;
+  connector?: { id?: number; name?: string | null } | null;
+}
+
+// ── Identidade do usuário na Pluggy ─────────────────────────────────────────
+/**
+ * O clientUserId que vai no connect token e volta no item: prova que o item foi
+ * criado para este usuário (ninguém registra o banco de outra pessoa colando um
+ * id). É um HMAC do e-mail, para o e-mail não sair do Prumo.
+ */
+export function idDoClienteNaPluggy(userId: string, segredo: string): string {
+  return createHmac("sha256", segredo).update(`pluggy:${userId.trim().toLowerCase()}`).digest("hex").slice(0, 40);
+}
+
+// ── Contas ──────────────────────────────────────────────────────────────────
+export const tipoDaContaPluggy = (c: Pick<ContaPluggy, "type">): TipoConta => (c.type === "CREDIT" ? "cartao" : "corrente");
+
+/** "Nubank Ultravioleta · final 1234" */
+export function nomeDaContaPluggy(c: ContaPluggy): string {
+  const nome = (c.marketingName || c.name || (c.type === "CREDIT" ? "Cartão" : "Conta")).trim();
+  const final = (c.number ?? "").split("-")[0].replace(/\D/g, "").slice(-4); // sem o dígito verificador
+  return final ? `${nome} · final ${final}` : nome;
+}
+
+export interface ContaDoUsuario { nome: string; banco: string; tipo: string }
+
+/**
+ * Para qual conta do Prumo vão os lançamentos de uma conta conectada: a única do
+ * mesmo banco e tipo, ou uma nova no formato padrão ("Nubank · Crédito"). Com
+ * mais de uma do mesmo banco e tipo, ninguém adivinha: o usuário escolhe.
+ */
+export function sugerirContaDestino(c: ContaPluggy, instituicao: string, contas: ContaDoUsuario[]): { conta: string; nova: boolean; banco: string; tipo: TipoConta } | null {
+  const tipo = tipoDaContaPluggy(c);
+  const { banco } = interpretarNomeAntigo(`${instituicao} ${c.marketingName ?? ""} ${c.name ?? ""}`, tipo);
+  if (banco === "outro") return null; // banco desconhecido (ex.: MeuPluggy sem nome do banco): o usuário escolhe
+  const mesmas = contas.filter((x) => x.banco === banco && (x.tipo === "cartao" ? "cartao" : "corrente") === tipo);
+  if (mesmas.length === 1) return { conta: mesmas[0].nome, nova: false, banco, tipo };
+  if (mesmas.length > 1) return null;
+  return { conta: nomeDaConta({ banco, tipo, apelido: "" }), nova: true, banco, tipo };
+}
+
+const dia = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+
+/**
+ * A partir de quando sincronizar: o dia seguinte ao último lançamento da conta (o
+ * que veio por extrato não se repete) ou, conta sem lançamentos, os últimos 12 meses
+ * (o mês atual e os 11 anteriores, o que o Open Finance costuma entregar).
+ */
+export function desdeSugerido(ultimoLancamento: Date | null, hoje: Date): Date {
+  // nunca depois de amanhã: um lançamento com data futura não pode travar a sincronização
+  if (ultimoLancamento) return new Date(Math.min(dia(ultimoLancamento), dia(hoje)) + 86_400_000);
+  return new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - 11, 1));
+}
+
+/**
+ * Janela de busca: desde a data escolhida na primeira vez; depois, só os últimos
+ * 35 dias antes da última sincronização (transações chegam com atraso). Nunca
+ * antes da data escolhida.
+ */
+export function inicioDaBusca(desde: Date, sincronizadaEm: Date | null): Date {
+  if (!sincronizadaEm) return desde;
+  const recente = new Date(dia(sincronizadaEm) - 35 * 86_400_000);
+  return recente > desde ? recente : desde;
+}
+
+// ── Transações ──────────────────────────────────────────────────────────────
+const dataDoDia = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00.000Z`);
+const inicioDoMes = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+const mesDeTexto = (aaaaMm: string) => new Date(`${aaaaMm}-01T00:00:00.000Z`);
+
+/**
+ * Mês da fatura de uma compra no cartão: o vencimento da fatura a que a Pluggy a
+ * liga (billId); compra depois do fechamento da última fatura vai para a fatura
+ * aberta (balanceDueDate da conta); senão, a mesma estimativa da importação de fatura.
+ */
+export function mesDaFatura(t: TransacaoPluggy, faturas: FaturaPluggy[], conta: ContaPluggy): Date {
+  const data = dataDoDia(t.date);
+  const billId = t.creditCardMetadata?.billId;
+  const fatura = billId ? faturas.find((f) => f.id === billId) : undefined;
+  if (fatura?.dueDate) return inicioDoMes(dataDoDia(fatura.dueDate));
+
+  const fechamentos = faturas.map((f) => f.billClosingDate).filter((d): d is string => !!d).map((d) => dataDoDia(d).getTime());
+  const ultimoFechamento = fechamentos.length ? Math.max(...fechamentos) : null;
+  const aberta = conta.creditData?.balanceDueDate;
+  if (aberta && (ultimoFechamento === null || data.getTime() > ultimoFechamento)) return inicioDoMes(dataDoDia(aberta));
+
+  const estimado = sugerirMesReferencia([new Date(data.getUTCFullYear(), data.getUTCMonth(), data.getUTCDate())]);
+  return estimado ? mesDeTexto(estimado) : inicioDoMes(data);
+}
+
+/** Descrição como no extrato, com a parcela no fim ("LOJA X (3/10)") quando a Pluggy a informa à parte. */
+export function descricaoDaTransacao(t: TransacaoPluggy): string {
+  const base = (t.description || t.descriptionRaw || "Sem descrição").trim().replace(/\s+/g, " ").slice(0, 190);
+  const n = t.creditCardMetadata?.installmentNumber, total = t.creditCardMetadata?.totalInstallments;
+  if (n && total && total > 1 && !/\b\d{1,2}\s*\/\s*\d{1,2}\b/.test(base)) return `${base} (${n}/${total})`;
+  return base;
+}
+
+export interface LancamentoDoOpenFinance extends LancamentoImportado { idExterno: string }
+
+export interface ContextoConversao {
+  conta: string;                 // conta do Prumo
+  contaPluggy: ContaPluggy;
+  faturas: FaturaPluggy[];       // só cartão
+  fonte: string;                 // "Open Finance · Nubank"
+  memoria?: FonteMemoria;
+}
+
+/** Uma transação da Pluggy como lançamento do Prumo; null para pendente ou valor zero. */
+export function transacaoParaLancamento(t: TransacaoPluggy, ctx: ContextoConversao): LancamentoDoOpenFinance | null {
+  if (t.status && t.status !== "POSTED") return null;
+  const bruto = t.amountInAccountCurrency ?? t.amount;
+  const absoluto = Math.round(Math.abs(bruto) * 100) / 100;
+  if (!absoluto || !t.date) return null;
+  const entra = t.type === "CREDIT" ? true : t.type === "DEBIT" ? false : bruto > 0;
+  const valor = entra ? absoluto : -absoluto;
+  const tipo: "Entrada" | "Saída" = entra ? "Entrada" : "Saída";
+  const data = dataDoDia(t.date);
+  const descricao = descricaoDaTransacao(t);
+  const cartao = tipoDaContaPluggy(ctx.contaPluggy) === "cartao";
+  const categoria = mapearCategoria(descricao, "", tipo, ctx.memoria);
+  return {
+    idExterno: t.id,
+    data, descricao, valor, tipo,
+    categoria: cartao ? categoriaNaFatura(descricao, valor, categoria) : categoria,
+    conta: ctx.conta,
+    fonte: ctx.fonte,
+    mesReferencia: cartao ? mesDaFatura(t, ctx.faturas, ctx.contaPluggy) : inicioDoMes(data),
+  };
+}
+
+/** Situação do item em português, para a tela. */
+export function situacaoDoItem(item: Pick<ItemPluggy, "status" | "executionStatus" | "error">): { texto: string; problema: boolean } {
+  const s = item.status ?? "";
+  if (s === "UPDATED") return { texto: "Conectado", problema: false };
+  if (s === "UPDATING") return { texto: "Atualizando no banco…", problema: false };
+  if (s === "WAITING_USER_INPUT" || s === "WAITING_USER_ACTION" || item.executionStatus === "USER_AUTHORIZATION_PENDING")
+    return { texto: "O banco pede uma ação sua: reconecte", problema: true };
+  if (s === "LOGIN_ERROR") return { texto: "Autorização recusada ou expirada: reconecte", problema: true };
+  if (s === "OUTDATED") return { texto: "Desatualizado: o banco não respondeu na última atualização", problema: true };
+  return { texto: s ? `Situação: ${s}` : "Conectado", problema: !!item.error };
+}

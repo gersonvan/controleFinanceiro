@@ -19,10 +19,14 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "npm run dev:teste",
-    url: "http://localhost:3100/login",
-    reuseExistingServer: true,
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: "npm run dev:teste",
+      url: "http://localhost:3100/login",
+      reuseExistingServer: true,
+      timeout: 120_000,
+    },
+    // Pluggy falsa para o Open Finance (PLUGGY_API_URL no .env.test)
+    { command: "node e2e/pluggy-falso.mjs", url: "http://localhost:3199/saude", reuseExistingServer: true },
+  ],
 });

@@ -13,6 +13,9 @@
 | `PlanoFamilia` | Plano da família compartilhado (não é das finanças de ninguém): pessoas, rendas, contas fixas com quem paga e para quem, em cenários (JSON validado), `versao` e quem salvou por último | `prisma/schema.prisma:PlanoFamilia`, `src/lib/familia.ts` |
 | `MembroPlano` | Quem participa de um plano: convidado até aceitar, a pessoa do plano que ele é, o que mostra aos outros (`mostrarRenda`, `mostrarPessoais` — privados por padrão) e o que da Fotografia dele já foi trazido ou dispensado (`vistos`) | `prisma/schema.prisma:MembroPlano`, `src/lib/familia-servidor.ts` |
 | `CategoriaUsuario` | Categorias de cada dono de finanças: nativa oculta (com o destino do que cairia nela) ou personalizada (com o grupo) | `prisma/schema.prisma:CategoriaUsuario`, `src/lib/catalogo-categorias.ts` |
+| `CredencialPluggy` | A aplicação da Pluggy de cada pessoa (CLIENT_ID e o CLIENT_SECRET cifrado): cada um usa a própria, os dados bancários ficam na conta Pluggy dele | `prisma/schema.prisma:CredencialPluggy`, `src/lib/open-finance-dados.ts`, `src/lib/cofre.ts` |
+| `ConexaoBancaria` | Um banco conectado pelo Open Finance (item da Pluggy/MeuPluggy) de um dono de finanças, com situação, erro e última sincronização | `prisma/schema.prisma:ConexaoBancaria`, `src/lib/open-finance-sync.ts` |
+| `ContaConectada` | Conta ou cartão de uma conexão e para qual `Conta` do Prumo vão os lançamentos, a partir de quando (`desde`) ou se não vem (`ignorar`); `Lancamento.idExterno` guarda o id da transação de origem | `prisma/schema.prisma:ContaConectada`, `src/lib/open-finance.ts` |
 | `PerfilImportacao` | Configuração de mapeamento de colunas e metadados para um banco/formato de importação específico | `prisma/schema.prisma:PerfilImportacao` |
 
 ## Relacionamentos e cardinalidades

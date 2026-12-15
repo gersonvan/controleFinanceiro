@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import {
+  descricaoDaTransacao, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
+  situacaoDoItem, sugerirContaDestino, transacaoParaLancamento, type ContaPluggy, type TransacaoPluggy,
+} from "./open-finance";
+import { proximaPagina } from "./pluggy";
+
+const corrente: ContaPluggy = { id: "acc-1", type: "BANK", subtype: "CHECKING_ACCOUNT", name: "Conta Corrente", number: "0001/12345-6", balance: 1500 };
+const cartao: ContaPluggy = { id: "acc-2", type: "CREDIT", subtype: "CREDIT_CARD", name: "Ultravioleta", number: "5555", creditData: { balanceDueDate: "2026-12-20" } };
+const t = (x: Partial<TransacaoPluggy>): TransacaoPluggy => ({ id: "t1", description: "PADARIA FICTICIA", amount: -25.5, date: "2026-11-10T00:00:00.000Z", type: "DEBIT", status: "POSTED", ...x });
+const ctx = (contaPluggy: ContaPluggy, faturas = [] as { id: string; dueDate: string; billClosingDate?: string }[]) =>
+  ({ conta: contaPluggy.type === "CREDIT" ? "Nubank · Crédito" : "Nubank · Débito", contaPluggy, faturas, fonte: "Open Finance · Nubank" });
+
+describe("transação da Pluggy → lançamento", () => {
+  it("direção pelo type: DEBIT sai, CREDIT entra (o sinal de amount não manda)", () => {
+    const saida = transacaoParaLancamento(t({ amount: 25.5, type: "DEBIT" }), ctx(corrente))!;
+    expect(saida).toMatchObject({ valor: -25.5, tipo: "Saída", idExterno: "t1", conta: "Nubank · Débito", fonte: "Open Finance · Nubank" });
+    const entrada = transacaoParaLancamento(t({ amount: -100, type: "CREDIT", description: "PIX RECEBIDO" }), ctx(corrente))!;
+    expect(entrada).toMatchObject({ valor: 100, tipo: "Entrada" });
+    // sem type, vale o sinal
+    expect(transacaoParaLancamento(t({ amount: 10, type: null }), ctx(corrente))!.tipo).toBe("Entrada");
+  });
+
+  it("data do dia em UTC e, na conta corrente, o mês da própria data", () => {
+    const l = transacaoParaLancamento(t({ date: "2026-11-30T23:00:00.000Z" }), ctx(corrente))!;
+    expect(l.data.toISOString()).toBe("2026-11-30T00:00:00.000Z");
+    expect(l.mesReferencia.toISOString()).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  it("pendente e valor zero não entram; moeda estrangeira usa o valor na moeda da conta", () => {
+    expect(transacaoParaLancamento(t({ status: "PENDING" }), ctx(corrente))).toBeNull();
+    expect(transacaoParaLancamento(t({ amount: 0 }), ctx(corrente))).toBeNull();
+    expect(transacaoParaLancamento(t({ amount: -10, amountInAccountCurrency: -55.123 }), ctx(cartao))!.valor).toBe(-55.12);
+  });
+
+  it("cartão: mês da fatura pelo billId; depois do último fechamento, a fatura aberta", () => {
+    const faturas = [{ id: "b1", dueDate: "2026-11-20", billClosingDate: "2026-11-10" }];
+    const ligada = t({ date: "2026-11-05", creditCardMetadata: { billId: "b1" } });
+    expect(mesDaFatura(ligada, faturas, cartao).toISOString()).toBe("2026-11-01T00:00:00.000Z");
+    const aberta = t({ date: "2026-11-15" });
+    expect(mesDaFatura(aberta, faturas, cartao).toISOString()).toBe("2026-12-01T00:00:00.000Z");
+    // antes do fechamento e sem fatura ligada: a estimativa da importação (compra + 10 dias)
+    expect(mesDaFatura(t({ date: "2026-10-25" }), faturas, cartao).toISOString()).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  it("cartão: pagamento da fatura (crédito) vira Pagamento de Cartão, não renda", () => {
+    const l = transacaoParaLancamento(t({ type: "CREDIT", amount: 900, description: "PAGAMENTO RECEBIDO" }), ctx(cartao))!;
+    expect(l).toMatchObject({ tipo: "Entrada", categoria: "Pagamento de Cartão de Crédito" });
+  });
+
+  it("parcela informada à parte vai para a descrição, uma vez só", () => {
+    expect(descricaoDaTransacao(t({ description: "LOJA  FICTICIA ", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA FICTICIA (2/3)");
+    expect(descricaoDaTransacao(t({ description: "LOJA FICTICIA 02/03", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA FICTICIA 02/03");
+    expect(descricaoDaTransacao(t({ description: "", descriptionRaw: "RAW TEXTO" }))).toBe("RAW TEXTO");
+  });
+});
+
+describe("contas conectadas", () => {
+  const contas = [
+    { nome: "Nubank · Débito", banco: "nubank", tipo: "corrente" },
+    { nome: "Nubank · Crédito", banco: "nubank", tipo: "cartao" },
+    { nome: "Itaú · Crédito", banco: "itau", tipo: "cartao" },
+    { nome: "Itaú · Crédito · Black", banco: "itau", tipo: "cartao" },
+  ];
+
+  it("sugere a única conta do mesmo banco e tipo, uma nova quando não há, e nada quando há várias", () => {
+    expect(sugerirContaDestino(corrente, "Nubank", contas)).toMatchObject({ conta: "Nubank · Débito", nova: false });
+    expect(sugerirContaDestino(cartao, "Nubank", contas)).toMatchObject({ conta: "Nubank · Crédito", nova: false });
+    expect(sugerirContaDestino(cartao, "Banco Inter", contas)).toMatchObject({ conta: "Inter · Crédito", nova: true });
+    expect(sugerirContaDestino(cartao, "Itaú", contas)).toBeNull();
+    expect(sugerirContaDestino(corrente, "MeuPluggy", contas)).toBeNull(); // banco desconhecido: o usuário escolhe
+  });
+
+  it("nome com final do número", () => {
+    expect(nomeDaContaPluggy(corrente)).toBe("Conta Corrente · final 2345");
+    expect(nomeDaContaPluggy({ ...cartao, marketingName: "Nubank Ultravioleta" })).toBe("Nubank Ultravioleta · final 5555");
+  });
+
+  it("desde: dia seguinte ao último lançamento, ou os últimos 12 meses", () => {
+    const hoje = new Date("2026-12-15T12:00:00Z");
+    expect(desdeSugerido(new Date("2026-12-03T00:00:00Z"), hoje).toISOString()).toBe("2026-12-04T00:00:00.000Z");
+    expect(desdeSugerido(null, hoje).toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    expect(desdeSugerido(new Date("2026-12-28T00:00:00Z"), hoje).toISOString()).toBe("2026-12-16T00:00:00.000Z");
+  });
+
+  it("busca: desde a data escolhida na primeira vez; depois, 35 dias antes da última, nunca antes da data", () => {
+    const desde = new Date("2026-06-01T00:00:00Z");
+    expect(inicioDaBusca(desde, null)).toBe(desde);
+    expect(inicioDaBusca(desde, new Date("2026-12-15T10:00:00Z")).toISOString()).toBe("2026-11-10T00:00:00.000Z");
+    expect(inicioDaBusca(desde, new Date("2026-06-10T00:00:00Z"))).toBe(desde);
+  });
+});
+
+describe("identidade e situação", () => {
+  it("clientUserId: estável por pessoa, diferente entre pessoas, sem o e-mail", () => {
+    const a = idDoClienteNaPluggy("ana@exemplo.com", "s"), a2 = idDoClienteNaPluggy(" ANA@exemplo.com", "s");
+    expect(a).toBe(a2);
+    expect(a).not.toBe(idDoClienteNaPluggy("bruno@exemplo.com", "s"));
+    expect(a).not.toBe(idDoClienteNaPluggy("ana@exemplo.com", "outro"));
+    expect(a).not.toContain("ana");
+  });
+
+  it("situação do item em português", () => {
+    expect(situacaoDoItem({ status: "UPDATED" })).toEqual({ texto: "Conectado", problema: false });
+    expect(situacaoDoItem({ status: "LOGIN_ERROR" }).problema).toBe(true);
+    expect(situacaoDoItem({ status: "WAITING_USER_ACTION" }).texto).toMatch(/reconecte/);
+  });
+
+  it("próxima página da /v2: URL, caminho, query ou só o cursor", () => {
+    const ini = "/v2/transactions?accountId=a&dateFrom=2026-01-01";
+    expect(proximaPagina(ini, null)).toBeNull();
+    expect(proximaPagina(ini, "/v2/transactions?after=x")).toBe("/v2/transactions?after=x");
+    expect(proximaPagina(ini, "?accountId=a&after=x")).toBe("/v2/transactions?accountId=a&after=x");
+    expect(proximaPagina(ini, "cur123")).toBe("/v2/transactions?accountId=a&dateFrom=2026-01-01&after=cur123");
+  });
+});

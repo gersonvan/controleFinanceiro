@@ -27,7 +27,10 @@ model Lancamento {
   /// Importação de arquivo que criou o lançamento (para desfazer); null = manual ou anterior a 10/2026
   importacaoId  Int?
   importacao    Importacao? @relation(fields: [importacaoId], references: [id], onDelete: SetNull)
+  /// Id da transação na origem (Open Finance pela Pluggy): a mesma transação nunca entra duas vezes
+  idExterno     String?
 
+  @@unique([userId, idExterno])
   @@index([userId])
   @@index([data])
   @@index([categoria])
@@ -131,6 +134,58 @@ model PerfilImportacao {
   @@index([userId])
   // Um perfil nativo por usuário; perfis personalizados (builtin null) não colidem.
   @@unique([userId, builtin])
+}
+
+/// Open Finance pela Pluggy (src/lib/open-finance.ts): um item da Pluggy por banco
+/// conectado. O item só é aceito se foi criado para este usuário (clientUserId).
+model ConexaoBancaria {
+  id             Int              @id @default(autoincrement())
+  userId         String
+  itemId         String           @unique
+  clientId       String           @default("") // a aplicação da Pluggy (da pessoa) em que o item foi criado
+  instituicao    String           @default("")
+  status         String           @default("")
+  erro           String?
+  sincronizadaEm DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  contas         ContaConectada[]
+
+  @@index([userId])
+}
+
+/// A Pluggy de cada pessoa (Open Finance): cada um usa a própria aplicação da Pluggy,
+/// e os dados bancários ficam na conta Pluggy dela. O secret fica cifrado (src/lib/cofre.ts)
+/// e nunca volta ao navegador; "final" são os 4 últimos caracteres, para a tela.
+model CredencialPluggy {
+  userId       String   @id
+  clientId     String
+  segredo      String
+  final        String   @default("")
+  criadaEm     DateTime @default(now())
+  atualizadaEm DateTime @updatedAt
+}
+
+/// Uma conta (ou cartão) de uma conexão e para qual conta do Prumo vão os lançamentos.
+/// Sem conta escolhida (conta = null) ou com ignorar = true, não sincroniza.
+model ContaConectada {
+  id         Int             @id @default(autoincrement())
+  userId     String
+  conexaoId  Int
+  conexao    ConexaoBancaria @relation(fields: [conexaoId], references: [id], onDelete: Cascade)
+  accountId  String
+  nomeOrigem String          @default("") // como a Pluggy chama a conta ("Nubank Ultravioleta · 1234")
+  tipoOrigem String          @default("") // BANK | CREDIT
+  conta      String?
+  desde      DateTime?       // só transações a partir desta data: o que veio antes por extrato não se repete
+  ignorar    Boolean         @default(false)
+  saldo      Float?
+  /// última busca desta conta; trocar o destino ou a data zera (busca de novo desde "desde")
+  sincronizadaEm DateTime?
+  createdAt  DateTime        @default(now())
+
+  @@unique([conexaoId, accountId])
+  @@index([userId])
 }
 
 // Tipo de cada conta (nome como aparece em Lancamento.conta): separa gastos
