@@ -10,6 +10,7 @@
 | Importação em lote | Usuário | `/importar` com vários arquivos → `POST /api/importar/analisar` por arquivo → `POST /api/importar` em sequência | `src/components/importacao/ImportacaoLote.tsx`, `src/app/importar/page.tsx` |
 | Lançamento manual | Usuário | `/lancamentos` → **+ Novo** → `POST /api/lancamentos` | `src/components/LancamentoForm.tsx` |
 | Importação de extrato | Usuário | `POST /api/importar` (rota interna de preview + confirmação) | `src/app/importar/page.tsx` |
+| Sincronização Open Finance | Usuário ou rotina diária | Configurações → Open Finance → `POST /api/open-finance` (`acao: "sincronizar"`); `GET /api/cron/open-finance` | `src/lib/open-finance-sync.ts`, `src/lib/open-finance.ts` |
 | Categorização automática | Usuário | `POST /api/categorizar` | `src/app/api/categorizar/route.ts:7` |
 | Visualização do dashboard | Usuário | `GET /api/dashboard` | `src/app/api/dashboard/route.ts:173` |
 | Correção manual de categoria | Usuário | `PUT /api/lancamentos` (atualização em lote) | `src/app/api/lancamentos/route.ts:427` |
@@ -93,6 +94,35 @@ sequenceDiagram
 ```
 
 ---
+
+## Fluxo: Sincronização Open Finance
+
+### Descrição
+
+Traz as transações das contas e cartões conectados pela Pluggy (MeuPluggy) para a conta do Prumo escolhida, sem repetir o que já veio por extrato em arquivo, e mantém o texto no formato do extrato do banco.
+
+### Pré-condições
+
+- O dono das finanças cadastrou a própria Pluggy e conectou o banco; cada conta conectada tem destino e data inicial (`desde`)
+- `OPEN_FINANCE_CHAVE` configurada no servidor
+
+### Passos do caminho feliz
+
+1. Para cada conta conectada, busca as transações desde `inicioDaBusca` (última sincronização − 35 dias, ou `desde`) e, no cartão, as faturas — `src/lib/open-finance-sync.ts`.
+2. `transacaoParaLancamento` converte cada uma: direção, valor, texto como no extrato, fatura do cartão e `status` (Paga, ou Pendente para compra na fatura aberta) — `src/lib/open-finance.ts`.
+3. Transação com `idExterno` já gravado: atualiza a pendente que mudou e o texto não editado; preenche a categoria vazia.
+4. Pendente que voltou com outro id é reencontrada pelo valor (até 5 dias); a que sumiu do banco na janela é removida.
+5. A que já está no extrato em arquivo (`criarConciliador`: mesma conta e valor, até 3 dias ou mesma fatura) conta como repetida e não entra.
+6. As novas entram com categoria da Memória e das regras, numa Importação desfazível; o saldo da conta corrente vai para a Reserva.
+
+### Caminho de erro principal
+
+1. A Pluggy recusa as chaves ou o item precisa de reconexão: a conexão grava o erro e a tela pede para reconectar; nada é gravado daquela conexão.
+
+### Pós-condições
+
+- **Caminho feliz**: lançamentos novos gravados uma vez só; pendentes atualizadas ou removidas; `sincronizadaEm` da conta atualizado.
+- **Depois, extrato em arquivo da mesma conta**: as linhas que já vieram pelo Open Finance não entram de novo; completam o texto genérico e a categoria vazia (`completarComArquivo`).
 
 ## Fluxo: Categorização automática
 
