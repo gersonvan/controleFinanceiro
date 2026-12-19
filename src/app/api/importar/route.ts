@@ -17,6 +17,7 @@ import { documentoDeOutraPessoa, nomeParaConferir } from "@/lib/importacao/titul
 import { ajustesSchema, aplicarAjustes, dataDaLinha, type AjustesLeitura } from "@/lib/importacao/ajustes";
 import { categoriaNaFatura, type LancamentoImportado } from "@/lib/importacao/tipos";
 import { mapearCategoria } from "@/lib/categorias";
+import { completarComArquivo } from "@/lib/open-finance";
 
 const importacaoSchema = z.object({
   perfilId: idSchema,
@@ -145,10 +146,15 @@ export async function POST(req: NextRequest) {
   // Evita duplicatas (por usuário)
   const existing = await prisma.lancamento.findMany({
     where: escopoDoUsuario(userId),
-    select: { data: true, descricao: true, valor: true },
+    select: { id: true, data: true, descricao: true, valor: true, conta: true, mesReferencia: true, categoria: true, idExterno: true },
   });
   const existingKeys = new Set(existing.map(chaveLancamento));
-  const novos = lancamentos.filter((l) => !existingKeys.has(chaveLancamento(l)));
+  const semRepetir = lancamentos.filter((l) => !existingKeys.has(chaveLancamento(l)));
+  // o que já veio pelo Open Finance (outro texto) não entra de novo: o arquivo completa o texto e a categoria
+  const { novas: novos, completar, jaVieram } = completarComArquivo(existing.filter((e) => e.idExterno), semRepetir, perfil.usaMesReferencia);
+  if (completar.length) {
+    await prisma.$transaction(completar.map(({ id, ...data }) => prisma.lancamento.update({ where: { id, userId }, data })));
+  }
 
   let reembolsosVinculados = 0;
   let importacaoId: number | null = null;
@@ -197,7 +203,9 @@ export async function POST(req: NextRequest) {
     conta: destino.nome,
     processados: lancamentos.length,
     novos: novos.length,
-    duplicados: lancamentos.length - novos.length,
+    duplicados: lancamentos.length - semRepetir.length,
+    doOpenFinance: jaVieram,          // já tinham vindo pelo Open Finance: não entraram de novo
+    completados: completar.length,    // desses, os que ganharam texto ou categoria do arquivo
     reembolsosVinculados,
     saldoConta,
     importacaoId,

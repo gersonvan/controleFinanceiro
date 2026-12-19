@@ -37,6 +37,8 @@ const transacoes = (accountId) => accountId.endsWith("-cc") ? [
   { id: `${accountId}-t5`, description: "OUTRA ANTIGA OPEN FINANCE TESTE", amount: -75, date: dia(-45), type: "DEBIT", status: "POSTED" },
   // como o Bradesco manda: vira "Pix enviado para …", sem o DOCTO
   { id: `${accountId}-t6`, description: "PIX ENVIADO - DES FULANA OPEN FINANCE TESTE 01/12 - DOCTO: 123", amount: -40, date: dia(-4), type: "DEBIT", status: "POSTED" },
+  // compra no débito sem a loja (como o C6 manda): o extrato em arquivo completa
+  { id: `${accountId}-t7`, description: "DEBITO DE CARTAO", amount: -17.49, date: dia(-5), type: "DEBIT", status: "POSTED" },
 ] : [
   { id: `${accountId}-t1`, description: "LOJA OPEN FINANCE TESTE", amount: -120, date: dia(-2), type: "DEBIT", status: "POSTED", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } },
   ...(fatura === "aberta" ? [

@@ -14,7 +14,7 @@
 // - Categoria pela Memória Local e pelas regras de sempre (mapearCategoria); a
 //   categoria da Pluggy não é aplicada.
 import { createHmac } from "node:crypto";
-import { mapearCategoria, type FonteMemoria } from "./categorias";
+import { descricaoGenerica, mapearCategoria, type FonteMemoria } from "./categorias";
 import { categoriaNaFatura, type LancamentoImportado } from "./importacao/tipos";
 import { sugerirMesReferencia } from "./importacao/mes-referencia";
 import { descricaoBradesco } from "./importacao/pdf";
@@ -44,6 +44,8 @@ export interface TransacaoPluggy {
   status?: "POSTED" | "PENDING" | string | null;
   creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null; billId?: string | null } | null;
   merchant?: { name?: string | null; businessName?: string | null } | null;
+  /** Pix e transferências: quem pagou e quem recebeu (nem sempre vem) */
+  paymentData?: { payer?: { name?: string | null } | null; receiver?: { name?: string | null } | null } | null;
 }
 
 export interface FaturaPluggy {
@@ -169,6 +171,8 @@ const somarMeses = (d: Date, n: number) => new Date(Date.UTC(d.getUTCFullYear(),
 
 // Compra no débito sem a loja ("DEBITO DE CARTAO" no C6): a loja vem no texto bruto ou no estabelecimento
 const COMPRA_SEM_LOJA = /^(debito de cartao|compra (no |com )?(cartao de )?d[eé]bito|compra cartao debito)$/i;
+// Pix sem o outro lado ("PIX RECEBIDO"): o nome vem em paymentData
+const PIX_SEM_NOME = /^(pix|transfer[eê]ncia)( pix)? (recebid[oa]|enviad[oa])( pelo pix)?$/i;
 // Bradesco no Open Finance: "PIX ENVIADO - DES: FULANO 26/11 - DOCTO: 123" (o extrato em PDF traz em duas colunas)
 const HISTORICO_BRADESCO = /^(pix enviado|pix recebido|pix automatico|pix qr code (?:estatico|dinamico)|pagto eletron cobranca|compra .*?debito\S*)\s+-\s+(.+)$/i;
 
@@ -194,6 +198,11 @@ export function descricaoDaTransacao(t: TransacaoPluggy): string {
     const loja = bruto && !COMPRA_SEM_LOJA.test(bruto) && bruto.toLowerCase() !== base.toLowerCase().replace(/\s+/g, " ")
       ? bruto : (t.merchant?.businessName || t.merchant?.name)?.trim();
     if (loja) base = `Compra no débito - ${loja}`;
+  }
+  if (PIX_SEM_NOME.test(base.replace(/\s+/g, " "))) {
+    const recebido = t.type === "CREDIT" || (t.type !== "DEBIT" && t.amount > 0);
+    const nome = (recebido ? t.paymentData?.payer?.name : t.paymentData?.receiver?.name)?.replace(/\s+/g, " ").trim();
+    if (nome) base = recebido ? `Pix recebido de ${nome}` : `Pix enviado para ${nome}`;
   }
   base = descricaoComoNoExtrato(base).slice(0, 190);
   const n = t.creditCardMetadata?.installmentNumber, total = t.creditCardMetadata?.totalInstallments;
@@ -273,24 +282,24 @@ const DIA = 86_400_000;
  * Só dentro do período que o extrato já cobre (até o último lançamento da conta): depois
  * dele, uma compra de mesmo valor é compra nova.
  */
-export function criarConciliador(
-  existentes: { conta: string; data: Date; valor: number; mesReferencia?: Date | null }[],
+export function criarConciliador<T extends { conta: string; data: Date; valor: number; mesReferencia?: Date | null }>(
+  existentes: T[],
   tolerancia = 3,
 ) {
-  type Par = { dia: number; centavos: number; mes: number | null; usado: boolean };
+  type Par = { dia: number; centavos: number; mes: number | null; usado: boolean; item: T };
   const porConta = new Map<string, Par[]>();
   const fim = new Map<string, number>();
   for (const l of existentes) {
     const dia = Math.floor(l.data.getTime() / DIA);
     const mes = l.mesReferencia ? mesDe(l.mesReferencia) : null;
-    porConta.set(l.conta, [...(porConta.get(l.conta) ?? []), { dia, centavos: Math.round(l.valor * 100), mes, usado: false }]);
+    porConta.set(l.conta, [...(porConta.get(l.conta) ?? []), { dia, centavos: Math.round(l.valor * 100), mes, usado: false, item: l }]);
     fim.set(l.conta, Math.max(fim.get(l.conta) ?? -Infinity, dia));
   }
-  /** true = já existe (e o par fica usado). `fatura` só para lançamentos de cartão. */
-  return (l: { conta: string; data: Date; valor: number; fatura?: Date | null }): boolean => {
+  /** O lançamento que já existe (e o par fica usado), ou null. `fatura` só para lançamentos de cartão. */
+  return (l: { conta: string; data: Date; valor: number; fatura?: Date | null }): T | null => {
     const dia = Math.floor(l.data.getTime() / DIA);
     const pool = porConta.get(l.conta);
-    if (!pool || dia > fim.get(l.conta)!) return false; // depois do extrato: sem adivinhação
+    if (!pool || dia > fim.get(l.conta)!) return null; // depois do extrato: sem adivinhação
     const centavos = Math.round(l.valor * 100);
     const livres = pool.filter((p) => !p.usado && p.centavos === centavos);
     let melhor: Par | null = null;
@@ -302,10 +311,36 @@ export function criarConciliador(
       const mes = mesDe(l.fatura);
       melhor = livres.find((p) => p.mes === mes) ?? null;
     }
-    if (!melhor) return false;
+    if (!melhor) return null;
     melhor.usado = true;
-    return true;
+    return melhor.item;
   };
+}
+
+/**
+ * Arquivo (extrato ou fatura) importado depois do Open Finance: a linha que já veio pelo Open
+ * Finance (mesma regra da conciliação) não entra de novo — completa o que veio. O texto do
+ * arquivo substitui só o texto sem informação ("DEBITO DE CARTAO", "PIX RECEBIDO"), e a
+ * categoria só entra onde estava vazia.
+ */
+export function completarComArquivo<L extends { conta: string; data: Date; valor: number; descricao: string; categoria: string; mesReferencia: Date }>(
+  doOpenFinance: { id: number; conta: string; data: Date; valor: number; descricao: string; categoria: string | null; mesReferencia: Date | null }[],
+  linhas: L[],
+  cartao: boolean,
+): { novas: L[]; completar: { id: number; descricao?: string; categoria?: string }[]; jaVieram: number } {
+  const conciliar = criarConciliador(doOpenFinance);
+  const novas: L[] = [], completar: { id: number; descricao?: string; categoria?: string }[] = [];
+  let jaVieram = 0;
+  for (const l of linhas) {
+    const par = conciliar({ ...l, fatura: cartao ? l.mesReferencia : null });
+    if (!par) { novas.push(l); continue; }
+    jaVieram++;
+    const m: { id: number; descricao?: string; categoria?: string } = { id: par.id };
+    if (descricaoGenerica(par.descricao) && !descricaoGenerica(l.descricao)) m.descricao = l.descricao;
+    if (!par.categoria && l.categoria) m.categoria = l.categoria;
+    if (m.descricao || m.categoria) completar.push(m);
+  }
+  return { novas, completar, jaVieram };
 }
 
 function mesDe(d: Date): number {

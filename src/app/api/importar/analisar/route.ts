@@ -11,6 +11,8 @@ import { sugerirMesReferencia } from "@/lib/importacao/mes-referencia";
 import { detectarBancoPDF } from "@/lib/importacao/pdf";
 import { ensureBuiltinPerfis } from "@/lib/importacao/perfis-nativos";
 import { conferirFatura, type ConferenciaFatura } from "@/lib/importacao/conferencia";
+import { bancoTipoDoPerfil, resolverConta } from "@/lib/contas";
+import { completarComArquivo } from "@/lib/open-finance";
 
 export interface AnaliseArquivo {
   formato: "ofx" | "pdf" | "csv";
@@ -24,6 +26,8 @@ export interface AnaliseArquivo {
   // Novos que batem em data e valor com lançamentos já gravados com outra
   // descrição: provável mesmo extrato em outro formato (ex.: OFX depois do CSV).
   suspeitos?: number;
+  // já vieram pelo Open Finance (mesma conta e valor, data perto): a importação completa, não repete
+  doOpenFinance?: number;
   periodo?: { inicio: string; fim: string };
   mesReferenciaSugerido?: string | null;
   // o titular do documento não bate com o nome do usuário (nome = titular, quando o documento diz)
@@ -115,20 +119,31 @@ export async function POST(req: NextRequest) {
   }
 
   // Quantos já estão gravados (mesma chave usada na importação). Consulta só o
-  // intervalo de datas do arquivo, com 1 dia de folga para diferenças de fuso.
+  // intervalo de datas do arquivo, com folga para o fuso e para os 3 dias da conciliação
+  // com o Open Finance.
   const datas = lancamentos.map((l) => l.data);
   const inicio = new Date(Math.min(...datas.map((d) => d.getTime())));
   const fim = new Date(Math.max(...datas.map((d) => d.getTime())));
-  const umDia = 24 * 60 * 60 * 1000;
+  const umDia = 4 * 24 * 60 * 60 * 1000;
   const existentes = await prisma.lancamento.findMany({
     where: escopoDoUsuario(userId, {
       data: { gte: new Date(inicio.getTime() - umDia), lte: new Date(fim.getTime() + umDia) },
     }),
-    select: { data: true, descricao: true, valor: true },
+    select: { id: true, data: true, descricao: true, valor: true, conta: true, mesReferencia: true, categoria: true, idExterno: true },
   });
   const chaves = new Set(existentes.map(chaveLancamento));
   const duplicados = lancamentos.filter((l) => chaves.has(chaveLancamento(l))).length;
-  const dataValor = new Set(existentes.map(chaveDataValor));
+  // o que o Open Finance já trouxe para a conta de destino (quando ela é uma só)
+  const { banco: idBanco, tipo } = bancoTipoDoPerfil(perfil);
+  const destino = existentes.some((e) => e.idExterno) ? await resolverConta(userId, idBanco, tipo, undefined) : null;
+  const doOpenFinance = destino?.ok
+    ? completarComArquivo(
+        existentes.filter((e) => e.idExterno && e.conta === destino.nome),
+        lancamentos.filter((l) => !chaves.has(chaveLancamento(l))).map((l) => ({ ...l, conta: destino.nome })),
+        perfil.usaMesReferencia,
+      ).jaVieram
+    : 0;
+  const dataValor = new Set(existentes.filter((e) => !e.idExterno).map(chaveDataValor));
   const suspeitos = lancamentos.filter(
     (l) => !chaves.has(chaveLancamento(l)) && !ehParcela(l.descricao) && dataValor.has(chaveDataValor(l))
   ).length;
@@ -139,9 +154,10 @@ export async function POST(req: NextRequest) {
     banco,
     perfil: { id: perfil.id, nome: perfil.nome, conta: perfil.conta, usaMesReferencia: perfil.usaMesReferencia },
     total: lancamentos.length,
-    novos: lancamentos.length - duplicados,
+    novos: lancamentos.length - duplicados - doOpenFinance,
     duplicados,
     suspeitos,
+    doOpenFinance,
     periodo: { inicio: diaISO(inicio), fim: diaISO(fim) },
     mesReferenciaSugerido: perfil.usaMesReferencia
       ? sugerirMesReferencia(datas, formato === "pdf" ? texto : undefined, file.name)

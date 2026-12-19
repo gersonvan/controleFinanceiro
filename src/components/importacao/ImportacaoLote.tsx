@@ -26,7 +26,7 @@ export interface ItemLote {
   linhas?: LinhaLida[];        // as linhas lidas do PDF, buscadas quando o usuário pede para ver
   totalLinhas?: number;
   ajustes?: AjustesLeitura | null; // revisão das linhas (vai junto na importação)
-  resultado?: { conta?: string; novos: number; duplicados: number; processados: number; reembolsosVinculados?: number; saldoConta?: { conta: string; saldo: number; atualizado: boolean } | null };
+  resultado?: { conta?: string; novos: number; duplicados: number; processados: number; doOpenFinance?: number; completados?: number; reembolsosVinculados?: number; saldoConta?: { conta: string; saldo: number; atualizado: boolean } | null };
   erro?: string;
 }
 
@@ -233,6 +233,7 @@ function Linha({ item, importando, onMesRef, onConta, onConfirmarTitular, onConf
                   {a.novos === 0 ? " · já importado" : ` · ${a.duplicados} já importado${a.duplicados !== 1 ? "s" : ""}`}
                 </span>
               )}
+              {!!a.doOpenFinance && ` · ${a.doOpenFinance} já vieram pelo Open Finance (o arquivo completa o texto)`}
             </div>
           )}
 
@@ -311,6 +312,7 @@ function Linha({ item, importando, onMesRef, onConta, onConfirmarTitular, onConf
             <div className="text-xs text-green-700">
               {item.resultado.novos} nova{item.resultado.novos !== 1 ? "s" : ""}
               {item.resultado.duplicados > 0 && ` · ${item.resultado.duplicados} duplicada${item.resultado.duplicados !== 1 ? "s" : ""} ignorada${item.resultado.duplicados !== 1 ? "s" : ""}`}
+              {!!item.resultado.doOpenFinance && ` · ${item.resultado.doOpenFinance} já vieram pelo Open Finance${item.resultado.completados ? ` (${item.resultado.completados} completado${item.resultado.completados !== 1 ? "s" : ""} com o texto do arquivo)` : ""}`}
               {item.resultado.saldoConta?.atualizado && ` · saldo ${item.resultado.saldoConta.saldo.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} na Reserva`}
               {!!item.resultado.reembolsosVinculados && ` · ${item.resultado.reembolsosVinculados} reembolso${item.resultado.reembolsosVinculados !== 1 ? "s" : ""} dividido${item.resultado.reembolsosVinculados !== 1 ? "s" : ""} pelo padrão`}
             </div>

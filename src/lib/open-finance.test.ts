@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  criarConciliador, descricaoDaTransacao, descricaoDaVersaoAnterior, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
+  completarComArquivo, criarConciliador, descricaoDaTransacao, descricaoDaVersaoAnterior, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
   situacaoDoItem, sugerirContaDestino, transacaoParaLancamento, type ContaPluggy, type TransacaoPluggy,
 } from "./open-finance";
 import { proximaPagina } from "./pluggy";
@@ -96,6 +96,14 @@ describe("transação da Pluggy → lançamento", () => {
       expect(transacaoParaLancamento(t({ description, type: "CREDIT", amount: 500 }), ctx(corrente))!.categoria).toBe("Investimentos (Aportes)");
   });
 
+  it("Pix sem o nome no texto: usa quem pagou ou quem recebeu (paymentData)", () => {
+    const pd = { payer: { name: "FULANO PAGADOR" }, receiver: { name: "CICRANA RECEBEDORA" } };
+    expect(descricaoDaTransacao(t({ description: "PIX RECEBIDO", type: "CREDIT", amount: 76.25, paymentData: pd }))).toBe("Pix recebido de FULANO PAGADOR");
+    expect(descricaoDaTransacao(t({ description: "Pix enviado", type: "DEBIT", paymentData: pd }))).toBe("Pix enviado para CICRANA RECEBEDORA");
+    expect(descricaoDaTransacao(t({ description: "PIX RECEBIDO", type: "CREDIT" }))).toBe("PIX RECEBIDO"); // sem paymentData
+    expect(descricaoDaTransacao(t({ description: "Pix recebido de JOSE", type: "CREDIT", paymentData: pd }))).toBe("Pix recebido de JOSE");
+  });
+
   it("compra no débito sem a loja: usa o texto bruto ou o estabelecimento", () => {
     expect(descricaoDaTransacao(t({ description: "DEBITO DE CARTAO", descriptionRaw: "PADARIA FICTICIA FORTALEZA BRA" }))).toBe("Compra no débito - PADARIA FICTICIA FORTALEZA BRA");
     expect(descricaoDaTransacao(t({ description: "DEBITO DE CARTAO", descriptionRaw: "DEBITO DE CARTAO", merchant: { businessName: "PADARIA FICTICIA LTDA" } }))).toBe("Compra no débito - PADARIA FICTICIA LTDA");
@@ -180,7 +188,8 @@ describe("conciliação com o extrato", () => {
     { conta: "Bradesco · Débito", data: d("2026-11-23"), valor: 10 },
   ];
   it("mesmo valor com até 3 dias de diferença, cada um só uma vez", () => {
-    const ja = criarConciliador(extrato);
+    const conciliar = criarConciliador(extrato);
+    const ja = (l: Parameters<typeof conciliar>[0]) => !!conciliar(l);
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-05"), valor: -3553.12 })).toBe(true);
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-19"), valor: -40 })).toBe(true); // fim de semana
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-20"), valor: -40 })).toBe(false); // o par já foi usado
@@ -188,10 +197,16 @@ describe("conciliação com o extrato", () => {
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-10"), valor: -99 })).toBe(false); // não está no extrato
   });
   it("depois do período do extrato, mesmo valor é lançamento novo", () => {
-    const ja = criarConciliador(extrato);
+    const conciliar = criarConciliador(extrato);
+    const ja = (l: Parameters<typeof conciliar>[0]) => !!conciliar(l);
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-23"), valor: 10 })).toBe(true);
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-12-01"), valor: -40 })).toBe(false);
     expect(ja({ conta: "Bradesco · Débito", data: d("2026-11-24"), valor: -40 })).toBe(false); // o dia seguinte já é novo
+  });
+  it("devolve o lançamento que casou (a importação de arquivo completa o que veio pelo Open Finance)", () => {
+    const conciliar = criarConciliador(extrato);
+    expect(conciliar({ conta: "Bradesco · Débito", data: d("2026-11-04"), valor: -3553.12 })).toBe(extrato[0]);
+    expect(conciliar({ conta: "Bradesco · Débito", data: d("2026-11-04"), valor: -3553.12 })).toBeNull();
   });
   it("no cartão, a parcela da mesma fatura é a mesma, mesmo com a data da compra no extrato", () => {
     const fatura = [
@@ -199,11 +214,41 @@ describe("conciliação com o extrato", () => {
       { conta: "C6 · Crédito", data: d("2026-10-22"), valor: -431.54, mesReferencia: d("2026-11-01") },
       { conta: "C6 · Débito", data: d("2026-11-01"), valor: -20, mesReferencia: d("2026-11-01") },
     ];
-    const ja = criarConciliador(fatura);
+    const conciliar = criarConciliador(fatura);
+    const ja = (l: Parameters<typeof conciliar>[0]) => !!conciliar(l);
     expect(ja({ conta: "C6 · Crédito", data: d("2026-10-13"), valor: -54.9, fatura: d("2026-11-01") })).toBe(true);
     expect(ja({ conta: "C6 · Crédito", data: d("2026-10-13"), valor: -54.9, fatura: d("2026-11-01") })).toBe(false); // já usada
     expect(ja({ conta: "C6 · Crédito", data: d("2026-10-13"), valor: -431.54, fatura: d("2026-10-01") })).toBe(false); // outra fatura
     // fora do cartão, o mês não basta: precisa da data perto
     expect(ja({ conta: "C6 · Débito", data: d("2026-10-15"), valor: -20 })).toBe(false);
+  });
+});
+
+describe("arquivo importado depois do Open Finance", () => {
+  const d = (x: string) => new Date(`${x}T00:00:00.000Z`);
+  const mes = d("2026-12-01");
+  const of = [
+    { id: 1, conta: "C6 · Débito", data: d("2026-12-03"), valor: -14.83, descricao: "DEBITO DE CARTAO", categoria: null, mesReferencia: mes },
+    { id: 2, conta: "C6 · Débito", data: d("2026-12-05"), valor: 76.25, descricao: "Pix recebido de FULANO", categoria: "Reembolso", mesReferencia: mes },
+    { id: 3, conta: "C6 · Débito", data: d("2026-12-10"), valor: -20, descricao: "DEBITO DE CARTAO", categoria: "Transporte por App", mesReferencia: mes },
+  ];
+  const linha = (data: string, valor: number, descricao: string, categoria = "") =>
+    ({ conta: "C6 · Débito", data: d(data), valor, descricao, categoria, mesReferencia: mes, tipo: valor > 0 ? "Entrada" : "Saída", fonte: "Importado C6" });
+
+  it("não repete o que veio pelo Open Finance: completa texto genérico e categoria vazia", () => {
+    const r = completarComArquivo(of, [
+      linha("2026-12-02", -14.83, "Uber UBER *TRIP HELP.U SP            BRA", "Transporte por App"),
+      linha("2026-12-05", 76.25, "Pix recebido de FULANO DE TAL", "Transferência Recebida"),
+      linha("2026-12-10", -20, "99 POP 10Dez 10h20min SP            BRA", "Lazer"),
+      linha("2026-12-08", -9.9, "PADARIA FICTICIA       FORTALEZA     BRA", "Padaria"),
+      linha("2026-12-20", -14.83, "DEPOIS DO OPEN FINANCE", "Compras"),
+    ], false);
+    expect(r.jaVieram).toBe(3);
+    expect(r.completar).toEqual([
+      { id: 1, descricao: "Uber UBER *TRIP HELP.U SP            BRA", categoria: "Transporte por App" },
+      // texto com nome e categoria escolhida ficam
+      { id: 3, descricao: "99 POP 10Dez 10h20min SP            BRA" },
+    ]);
+    expect(r.novas.map((l) => l.descricao)).toEqual(["PADARIA FICTICIA       FORTALEZA     BRA", "DEPOIS DO OPEN FINANCE"]);
   });
 });

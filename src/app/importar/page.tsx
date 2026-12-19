@@ -32,6 +32,8 @@ interface Resultado {
   processados: number;
   novos: number;
   duplicados: number;
+  doOpenFinance?: number;
+  completados?: number;
   reembolsosVinculados?: number;
   saldoConta?: { conta: string; saldo: number; data: string; atualizado: boolean } | null;
   importacaoId?: number | null;
@@ -937,6 +939,12 @@ function ImportarConteudo() {
               )}
               {resultado.duplicados > 0 && (
                 <div className="text-slate-500">{resultado.duplicados} duplicadas ignoradas</div>
+              )}
+              {!!resultado.doOpenFinance && (
+                <div className="text-slate-500">
+                  {resultado.doOpenFinance} já tinham vindo pelo Open Finance
+                  {!!resultado.completados && ` (${resultado.completados} completado${resultado.completados !== 1 ? "s" : ""} com o texto do arquivo)`}
+                </div>
               )}
               <div className="text-slate-500">{resultado.processados} processadas no total</div>
               {resultado.importacaoId && !desfeita && (

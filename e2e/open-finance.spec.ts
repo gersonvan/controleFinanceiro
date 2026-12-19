@@ -71,7 +71,7 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await expect(page.locator("[data-pendentes]")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
-  await expect(page.getByRole("status")).toContainText("6 lançamento(s) novo(s)");
+  await expect(page.getByRole("status")).toContainText("7 lançamento(s) novo(s)");
   // pendente da conta corrente e antiga não entram; a do cartão (fatura aberta) entra;
   // parcela e texto no formato do extrato; cartão na conta de crédito
   const primeiros = await doOpenFinance(page.request);
@@ -119,6 +119,29 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   const depois = (await doOpenFinance(page.request)).map((l) => l.descricao);
   expect(depois.filter((d) => d === "ACADEMIA OPEN FINANCE TESTE")).toHaveLength(1);
   expect(depois).not.toContain("FARMACIA OPEN FINANCE TESTE");
+
+  // extrato em arquivo depois do Open Finance: o que já veio não se repete; o texto genérico
+  // ("DEBITO DE CARTAO") ganha o do extrato; o resto entra normal
+  const perfil = await (await page.request.post("/api/perfis", { data: {
+    nome: "Extrato CSV (teste Open Finance)", conta: "Nubank · Débito", formato: "csv", delimitador: ";", linhasPular: 1,
+    modoValor: "separadas", colData: 0, colDescricao: 1, colEntrada: 2, colSaida: 3,
+  } })).json();
+  const br = (dias: number) => new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 10).split("-").reverse().join("/");
+  const extrato = ["Data;Descrição;Entrada;Saída",
+    `${br(-5)};SORVETERIA DO EXTRATO TESTE;;17,49`,     // = "DEBITO DE CARTAO" do Open Finance
+    `${br(-3)};PADARIA COM OUTRO TEXTO NO EXTRATO;;25,50`, // = PADARIA do Open Finance (texto com informação fica)
+    `${br(-30)};SO NO EXTRATO TESTE;;11,11`,               // não veio pelo Open Finance
+  ].join("\n");
+  const imp = await page.request.post("/api/importar", { multipart: {
+    perfilId: String(perfil.id), file: { name: "extrato-of.csv", mimeType: "text/csv", buffer: Buffer.from(extrato) },
+  } });
+  expect(imp.status()).toBe(200);
+  expect(await imp.json()).toMatchObject({ novos: 1, doOpenFinance: 2, completados: 1 });
+  const buscar = async (texto: string) =>
+    ((await (await page.request.get(`/api/lancamentos?limit=50&busca=${encodeURIComponent(texto)}`)).json()).lancamentos as { descricao: string; idExterno?: string }[]);
+  expect(await buscar("SORVETERIA DO EXTRATO TESTE")).toHaveLength(1);
+  expect(await buscar("PADARIA COM OUTRO TEXTO")).toHaveLength(0);
+  expect(await buscar("SO NO EXTRATO TESTE")).toHaveLength(1);
 
   // desconectar: a conexão sai, os lançamentos ficam
   page.once("dialog", (d) => void d.accept());
