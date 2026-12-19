@@ -44,6 +44,17 @@ describe("transação da Pluggy → lançamento", () => {
     expect(mesDaFatura(t({ date: "2026-10-25" }), faturas, cartao).toISOString()).toBe("2026-11-01T00:00:00.000Z");
   });
 
+  it("cartão no Open Finance: compra pendente depois do fechamento vai para a fatura seguinte", () => {
+    // fatura fechada em 02/12, vence 09/12 (o Open Finance só mostra a fatura depois de fechar)
+    const faturas = [{ id: "b1", dueDate: "2026-12-09", billClosingDate: "2026-12-02" }, { id: "b0", dueDate: "2026-11-09", billClosingDate: "2026-11-02" }];
+    expect(mesDaFatura(t({ date: "2026-12-07" }), faturas, cartao).toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    expect(mesDaFatura(t({ date: "2027-01-05" }), faturas, cartao).toISOString()).toBe("2027-02-01T00:00:00.000Z");
+    // sem /bills: o balanceDueDate pode ser o da fatura já fechada; fechamento 7 dias antes do vencimento
+    const fechada: ContaPluggy = { ...cartao, creditData: { balanceDueDate: "2026-12-10" } };
+    expect(mesDaFatura(t({ date: "2026-12-07" }), [], fechada).toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    expect(mesDaFatura(t({ date: "2026-11-28" }), [], fechada).toISOString()).toBe("2026-12-01T00:00:00.000Z");
+  });
+
   it("cartão: pagamento da fatura (crédito) vira Pagamento de Cartão, não renda", () => {
     const l = transacaoParaLancamento(t({ type: "CREDIT", amount: 900, description: "PAGAMENTO RECEBIDO" }), ctx(cartao))!;
     expect(l).toMatchObject({ tipo: "Entrada", categoria: "Pagamento de Cartão de Crédito" });
@@ -61,11 +72,15 @@ describe("transação da Pluggy → lançamento", () => {
     expect(descricaoDaTransacao(t({ description: "LOJA  FICTICIA ", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA  FICTICIA (2/3)");
     expect(descricaoDaTransacao(t({ description: "LOJA FICTICIA 02/03", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA FICTICIA (02/03)");
     expect(descricaoDaTransacao(t({ description: "Loja Ficticia 3/3", creditCardMetadata: {} }))).toBe("Loja Ficticia (3/3)");
+    // parcela do C6: só a loja, como na fatura em arquivo; compra à vista mantém a cidade
+    expect(descricaoDaTransacao(t({ description: "CURSO FICTICIO         BRASILIA      BRA", creditCardMetadata: { installmentNumber: 9, totalInstallments: 12 } }))).toBe("CURSO FICTICIO (9/12)");
+    expect(descricaoDaTransacao(t({ description: "PADARIA FICTICIA       FORTALEZA     BRA", creditCardMetadata: {} }))).toBe("PADARIA FICTICIA       FORTALEZA     BRA");
     expect(descricaoDaTransacao(t({ description: "", descriptionRaw: "RAW TEXTO" }))).toBe("RAW TEXTO");
   });
 
   it("texto no formato do extrato: Pix e boleto do Bradesco, '|' do Nubank, DOCTO fora", () => {
     const d = (description: string) => descricaoDaTransacao(t({ description }));
+    expect(d("PAGTO ELETRON  COBRANCA - ESCOLA FICTICIA - DOCTO: 6")).toBe("Pagamento de boleto - ESCOLA FICTICIA");
     expect(d("PIX ENVIADO - DES FULANO DE TAL SILVA 26/11 - DOCTO: 16564")).toBe("Pix enviado para FULANO DE TAL SILVA");
     expect(d("PIX QR CODE DINAMICO - DES: PADARIA FICTICIA 05/12 - DOCTO: 1842465")).toBe("Pix enviado para PADARIA FICTICIA");
     expect(d("PIX RECEBIDO - REM: CICRANO 01/12 - DOCTO: 9")).toBe("Pix recebido de CICRANO");

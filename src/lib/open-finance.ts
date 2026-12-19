@@ -136,9 +136,12 @@ const inicioDoMes = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCM
 const mesDeTexto = (aaaaMm: string) => new Date(`${aaaaMm}-01T00:00:00.000Z`);
 
 /**
- * Mês da fatura de uma compra no cartão: o vencimento da fatura a que a Pluggy a
- * liga (billId); compra depois do fechamento da última fatura vai para a fatura
- * aberta (balanceDueDate da conta); senão, a mesma estimativa da importação de fatura.
+ * Mês da fatura de uma compra no cartão: o vencimento da fatura a que a Pluggy a liga
+ * (billId). Sem billId (compra da fatura aberta, que ainda vem pendente), conta a partir
+ * da última fatura conhecida: depois do fechamento dela, cada mês a mais é uma fatura a
+ * mais. A última conhecida é a mais recente em /bills ou, sem nenhuma, a do balanceDueDate
+ * (no Open Finance ela pode ser a que já fechou; o fechamento, sem a data, fica 7 dias
+ * antes do vencimento). Antes disso, a mesma estimativa da importação de fatura.
  */
 export function mesDaFatura(t: TransacaoPluggy, faturas: FaturaPluggy[], conta: ContaPluggy): Date {
   const data = dataDoDia(t.date);
@@ -146,14 +149,23 @@ export function mesDaFatura(t: TransacaoPluggy, faturas: FaturaPluggy[], conta: 
   const fatura = billId ? faturas.find((f) => f.id === billId) : undefined;
   if (fatura?.dueDate) return inicioDoMes(dataDoDia(fatura.dueDate));
 
-  const fechamentos = faturas.map((f) => f.billClosingDate).filter((d): d is string => !!d).map((d) => dataDoDia(d).getTime());
-  const ultimoFechamento = fechamentos.length ? Math.max(...fechamentos) : null;
-  const aberta = conta.creditData?.balanceDueDate;
-  if (aberta && (ultimoFechamento === null || data.getTime() > ultimoFechamento)) return inicioDoMes(dataDoDia(aberta));
+  const ultima = faturas.filter((f) => f.dueDate).sort((a, b) => b.dueDate.localeCompare(a.dueDate))[0];
+  const vencimento = ultima ? dataDoDia(ultima.dueDate) : conta.creditData?.balanceDueDate ? dataDoDia(conta.creditData.balanceDueDate) : null;
+  if (vencimento) {
+    const fechamento = ultima?.billClosingDate ? dataDoDia(ultima.billClosingDate) : new Date(vencimento.getTime() - 7 * DIA);
+    if (data.getTime() > fechamento.getTime()) {
+      let meses = 1;
+      while (somarMeses(fechamento, meses).getTime() < data.getTime()) meses++;
+      return inicioDoMes(somarMeses(vencimento, meses));
+    }
+    if (!ultima) return inicioDoMes(vencimento);
+  }
 
   const estimado = sugerirMesReferencia([new Date(data.getUTCFullYear(), data.getUTCMonth(), data.getUTCDate())]);
   return estimado ? mesDeTexto(estimado) : inicioDoMes(data);
 }
+
+const somarMeses = (d: Date, n: number) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, d.getUTCDate()));
 
 // Compra no débito sem a loja ("DEBITO DE CARTAO" no C6): a loja vem no texto bruto ou no estabelecimento
 const COMPRA_SEM_LOJA = /^(debito de cartao|compra (no |com )?(cartao de )?d[eé]bito|compra cartao debito)$/i;
@@ -166,7 +178,7 @@ export function descricaoComoNoExtrato(texto: string): string {
     .replace(/\s*\|\s*/g, " - ")                          // Nubank: "Transferência Recebida|FULANO"
     .replace(/\s+-\s+DOC(TO)?\b:?\s*[\w./-]*\s*$/i, "")    // Bradesco: " - DOCTO: 8820193" (muda a cada lançamento)
     .trim();
-  const b = s.match(HISTORICO_BRADESCO);
+  const b = s.replace(/\s+/g, " ").match(HISTORICO_BRADESCO); // "PAGTO ELETRON  COBRANCA" vem com dois espaços
   if (b) return descricaoBradesco(b[1], b[2].replace(/^(des|rem):?\s+/i, ""));
   return s;
 }
@@ -185,6 +197,8 @@ export function descricaoDaTransacao(t: TransacaoPluggy): string {
   }
   base = descricaoComoNoExtrato(base).slice(0, 190);
   const n = t.creditCardMetadata?.installmentNumber, total = t.creditCardMetadata?.totalInstallments;
+  // parcela no C6: a fatura em arquivo traz só a loja ("GRAN EDUCACAO (9/12)"), sem a cidade em largura fixa
+  if (total && total > 1) base = base.replace(/^(.{22}) .{13} [A-Z]{2,3}$/, (_, loja: string) => loja.trimEnd());
   if (t.creditCardMetadata) base = base.replace(/\s(\d{1,2})\s*\/\s*(\d{1,2})$/, " ($1/$2)"); // Nubank: "Rd Saude Online 3/3"
   if (n && total && total > 1 && !/\b\d{1,2}\s*\/\s*\d{1,2}\b/.test(base)) return `${base} (${n}/${total})`;
   return base;

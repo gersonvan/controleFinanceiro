@@ -17,7 +17,7 @@ import { atualizarSaldoConta } from "./reserva-dados";
 import { ErroPluggy, type ClientePluggy } from "./pluggy";
 import { pluggyDoUsuario } from "./open-finance-dados";
 import {
-  criarConciliador, descricaoDaVersaoAnterior, inicioDaBusca, nomeDaContaPluggy, situacaoDoItem, transacaoParaLancamento,
+  criarConciliador, descricaoComoNoExtrato, descricaoDaVersaoAnterior, inicioDaBusca, nomeDaContaPluggy, situacaoDoItem, transacaoParaLancamento,
   type ContaPluggy, type LancamentoDoOpenFinance, type TransacaoPluggy,
 } from "./open-finance";
 
@@ -198,8 +198,9 @@ function dadosDaTransacao(l: LancamentoDoOpenFinance) {
 
 /**
  * O que atualizar num lançamento que já veio do Open Finance. Pendente: tudo o que a Pluggy
- * mandar. Confirmado: só o texto (se ainda for o que o Prumo gravou, ninguém editou) e a
- * categoria vazia — valor, data e categoria escolhida pela pessoa ficam.
+ * mandar. Confirmado: só o texto — se ainda for o que o Prumo gravou (ninguém editou), pela
+ * versão anterior ou por um texto antigo do banco que hoje vira o mesmo — e a categoria vazia.
+ * Valor, data e categoria escolhida pela pessoa ficam.
  */
 function mudancaDoExistente(
   ja: { descricao: string; categoria: string | null; status: string; data: Date; valor: number; mesReferencia: Date | null },
@@ -214,7 +215,7 @@ function mudancaDoExistente(
     if (Math.round(d.valor * 100) !== Math.round(ja.valor * 100)) { m.valor = d.valor; m.tipo = d.tipo; }
     if (d.mesReferencia.getTime() !== ja.mesReferencia?.getTime()) m.mesReferencia = d.mesReferencia;
     if (d.descricao !== ja.descricao) m.descricao = d.descricao;
-  } else if (l.descricao !== ja.descricao && ja.descricao === descricaoDaVersaoAnterior(t)) {
+  } else if (l.descricao !== ja.descricao && (ja.descricao === descricaoDaVersaoAnterior(t) || descricaoComoNoExtrato(ja.descricao) === l.descricao)) {
     m.descricao = l.descricao;
   }
   if (!ja.categoria && l.categoria) m.categoria = l.categoria;
