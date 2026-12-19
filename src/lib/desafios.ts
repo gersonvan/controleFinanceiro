@@ -375,7 +375,7 @@ export function contasPendentes(
     const c = contas.get(l.conta) ?? { data: l.data, ref: null, importado: null, ativa: false };
     if (l.data > c.data) c.data = l.data;
     if (l.mesReferencia && (!c.ref || l.mesReferencia > c.ref)) c.ref = l.mesReferencia;
-    if (l.fonte?.startsWith("Importado") && (!c.importado || l.createdAt > c.importado)) c.importado = l.createdAt;
+    if ((l.fonte?.startsWith("Importado") || l.fonte?.startsWith("Open Finance")) && (!c.importado || l.createdAt > c.importado)) c.importado = l.createdAt;
     if (l.data.getTime() >= desde && l.data <= d.fim) c.ativa = true;
     contas.set(l.conta, c);
   }

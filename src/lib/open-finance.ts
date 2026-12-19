@@ -5,7 +5,11 @@
 // Regras:
 // - Direção pelo campo type da Pluggy: CREDIT entra, DEBIT sai (nos cartões, compra é
 //   DEBIT e pagamento/estorno é CREDIT). O sinal de amount só vale se type faltar.
-// - Só transações confirmadas (POSTED): uma pendente pode mudar de id ao confirmar.
+// - Conta corrente: só transações confirmadas (POSTED). Cartão: a compra da fatura aberta
+//   vem pendente (PENDING) até a fatura fechar; entra como "Pendente" e vira "Paga" quando
+//   a Pluggy confirma (mesmo id; se vier com outro, a sincronização reconhece pelo valor).
+// - Descrição no formato do extrato ("Pix enviado para X", "Compra no débito - X"…), para a
+//   Memória, as regras e os padrões aprendidos com os arquivos continuarem valendo.
 // - Cartão conta no mês da fatura (vencimento), como na importação de fatura.
 // - Categoria pela Memória Local e pelas regras de sempre (mapearCategoria); a
 //   categoria da Pluggy não é aplicada.
@@ -13,6 +17,7 @@ import { createHmac } from "node:crypto";
 import { mapearCategoria, type FonteMemoria } from "./categorias";
 import { categoriaNaFatura, type LancamentoImportado } from "./importacao/tipos";
 import { sugerirMesReferencia } from "./importacao/mes-referencia";
+import { descricaoBradesco } from "./importacao/pdf";
 import { interpretarNomeAntigo, nomeDaConta } from "./bancos";
 import type { TipoConta } from "./financas";
 
@@ -38,6 +43,7 @@ export interface TransacaoPluggy {
   type?: "DEBIT" | "CREDIT" | string | null;
   status?: "POSTED" | "PENDING" | string | null;
   creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null; billId?: string | null } | null;
+  merchant?: { name?: string | null; businessName?: string | null } | null;
 }
 
 export interface FaturaPluggy {
@@ -149,15 +155,53 @@ export function mesDaFatura(t: TransacaoPluggy, faturas: FaturaPluggy[], conta: 
   return estimado ? mesDeTexto(estimado) : inicioDoMes(data);
 }
 
-/** Descrição como no extrato, com a parcela no fim ("LOJA X (3/10)") quando a Pluggy a informa à parte. */
+// Compra no débito sem a loja ("DEBITO DE CARTAO" no C6): a loja vem no texto bruto ou no estabelecimento
+const COMPRA_SEM_LOJA = /^(debito de cartao|compra (no |com )?(cartao de )?d[eé]bito|compra cartao debito)$/i;
+// Bradesco no Open Finance: "PIX ENVIADO - DES: FULANO 26/11 - DOCTO: 123" (o extrato em PDF traz em duas colunas)
+const HISTORICO_BRADESCO = /^(pix enviado|pix recebido|pix automatico|pix qr code (?:estatico|dinamico)|pagto eletron cobranca|compra .*?debito\S*)\s+-\s+(.+)$/i;
+
+/** O texto do Open Finance no formato que o Prumo já conhece dos extratos. */
+export function descricaoComoNoExtrato(texto: string): string {
+  const s = texto
+    .replace(/\s*\|\s*/g, " - ")                          // Nubank: "Transferência Recebida|FULANO"
+    .replace(/\s+-\s+DOC(TO)?\b:?\s*[\w./-]*\s*$/i, "")    // Bradesco: " - DOCTO: 8820193" (muda a cada lançamento)
+    .trim();
+  const b = s.match(HISTORICO_BRADESCO);
+  if (b) return descricaoBradesco(b[1], b[2].replace(/^(des|rem):?\s+/i, ""));
+  return s;
+}
+
+/**
+ * Descrição como no extrato, com a parcela no fim ("LOJA X (3/10)"). Os espaços do meio ficam
+ * como vieram: no cartão C6, loja e cidade em largura fixa são o que separa uma da outra.
+ */
 export function descricaoDaTransacao(t: TransacaoPluggy): string {
+  let base = (t.description || t.descriptionRaw || "Sem descrição").replace(/[\t\r\n]+/g, " ").trim();
+  if (COMPRA_SEM_LOJA.test(base.replace(/\s+/g, " "))) {
+    const bruto = t.descriptionRaw?.replace(/\s+/g, " ").trim();
+    const loja = bruto && !COMPRA_SEM_LOJA.test(bruto) && bruto.toLowerCase() !== base.toLowerCase().replace(/\s+/g, " ")
+      ? bruto : (t.merchant?.businessName || t.merchant?.name)?.trim();
+    if (loja) base = `Compra no débito - ${loja}`;
+  }
+  base = descricaoComoNoExtrato(base).slice(0, 190);
+  const n = t.creditCardMetadata?.installmentNumber, total = t.creditCardMetadata?.totalInstallments;
+  if (t.creditCardMetadata) base = base.replace(/\s(\d{1,2})\s*\/\s*(\d{1,2})$/, " ($1/$2)"); // Nubank: "Rd Saude Online 3/3"
+  if (n && total && total > 1 && !/\b\d{1,2}\s*\/\s*\d{1,2}\b/.test(base)) return `${base} (${n}/${total})`;
+  return base;
+}
+
+/**
+ * Como o Prumo gravava a descrição até 12/2026 (espaços juntados, texto do banco). Só para
+ * reconhecer, na sincronização, um texto que ninguém editou e trocá-lo pelo formato novo.
+ */
+export function descricaoDaVersaoAnterior(t: TransacaoPluggy): string {
   const base = (t.description || t.descriptionRaw || "Sem descrição").trim().replace(/\s+/g, " ").slice(0, 190);
   const n = t.creditCardMetadata?.installmentNumber, total = t.creditCardMetadata?.totalInstallments;
   if (n && total && total > 1 && !/\b\d{1,2}\s*\/\s*\d{1,2}\b/.test(base)) return `${base} (${n}/${total})`;
   return base;
 }
 
-export interface LancamentoDoOpenFinance extends LancamentoImportado { idExterno: string }
+export interface LancamentoDoOpenFinance extends LancamentoImportado { idExterno: string; status: "Paga" | "Pendente" }
 
 export interface ContextoConversao {
   conta: string;                 // conta do Prumo
@@ -167,9 +211,11 @@ export interface ContextoConversao {
   memoria?: FonteMemoria;
 }
 
-/** Uma transação da Pluggy como lançamento do Prumo; null para pendente ou valor zero. */
+/** Uma transação da Pluggy como lançamento do Prumo; null para valor zero e pendente fora do cartão. */
 export function transacaoParaLancamento(t: TransacaoPluggy, ctx: ContextoConversao): LancamentoDoOpenFinance | null {
-  if (t.status && t.status !== "POSTED") return null;
+  const cartao = tipoDaContaPluggy(ctx.contaPluggy) === "cartao";
+  const pendente = !!t.status && t.status !== "POSTED";
+  if (pendente && !(cartao && t.status === "PENDING")) return null;
   const bruto = t.amountInAccountCurrency ?? t.amount;
   const absoluto = Math.round(Math.abs(bruto) * 100) / 100;
   if (!absoluto || !t.date) return null;
@@ -178,10 +224,10 @@ export function transacaoParaLancamento(t: TransacaoPluggy, ctx: ContextoConvers
   const tipo: "Entrada" | "Saída" = entra ? "Entrada" : "Saída";
   const data = dataDoDia(t.date);
   const descricao = descricaoDaTransacao(t);
-  const cartao = tipoDaContaPluggy(ctx.contaPluggy) === "cartao";
   const categoria = mapearCategoria(descricao, "", tipo, ctx.memoria);
   return {
     idExterno: t.id,
+    status: pendente ? "Pendente" : "Paga",
     data, descricao, valor, tipo,
     categoria: cartao ? categoriaNaFatura(descricao, valor, categoria) : categoria,
     conta: ctx.conta,

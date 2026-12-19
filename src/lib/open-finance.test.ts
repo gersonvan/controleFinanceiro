@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  criarConciliador, descricaoDaTransacao, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
+  criarConciliador, descricaoDaTransacao, descricaoDaVersaoAnterior, desdeSugerido, idDoClienteNaPluggy, inicioDaBusca, mesDaFatura, nomeDaContaPluggy,
   situacaoDoItem, sugerirContaDestino, transacaoParaLancamento, type ContaPluggy, type TransacaoPluggy,
 } from "./open-finance";
 import { proximaPagina } from "./pluggy";
@@ -27,8 +27,9 @@ describe("transação da Pluggy → lançamento", () => {
     expect(l.mesReferencia.toISOString()).toBe("2026-11-01T00:00:00.000Z");
   });
 
-  it("pendente e valor zero não entram; moeda estrangeira usa o valor na moeda da conta", () => {
+  it("pendente da conta corrente e valor zero não entram; moeda estrangeira usa o valor na moeda da conta", () => {
     expect(transacaoParaLancamento(t({ status: "PENDING" }), ctx(corrente))).toBeNull();
+    expect(transacaoParaLancamento(t({}), ctx(corrente))!.status).toBe("Paga");
     expect(transacaoParaLancamento(t({ amount: 0 }), ctx(corrente))).toBeNull();
     expect(transacaoParaLancamento(t({ amount: -10, amountInAccountCurrency: -55.123 }), ctx(cartao))!.valor).toBe(-55.12);
   });
@@ -48,10 +49,47 @@ describe("transação da Pluggy → lançamento", () => {
     expect(l).toMatchObject({ tipo: "Entrada", categoria: "Pagamento de Cartão de Crédito" });
   });
 
-  it("parcela informada à parte vai para a descrição, uma vez só", () => {
-    expect(descricaoDaTransacao(t({ description: "LOJA  FICTICIA ", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA FICTICIA (2/3)");
-    expect(descricaoDaTransacao(t({ description: "LOJA FICTICIA 02/03", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA FICTICIA 02/03");
+  it("cartão: a compra da fatura aberta vem pendente e entra como Pendente", () => {
+    const l = transacaoParaLancamento(t({ status: "PENDING", date: "2026-12-05" }), ctx(cartao))!;
+    expect(l).toMatchObject({ status: "Pendente", valor: -25.5 });
+    expect(l.mesReferencia.toISOString()).toBe("2026-12-01T00:00:00.000Z"); // fatura aberta (vence 20/12)
+    expect(transacaoParaLancamento(t({ status: "BLOCKED" }), ctx(cartao))).toBeNull();
+  });
+
+  it("parcela informada à parte vai para a descrição, uma vez só, no formato (n/m)", () => {
+    // os espaços do meio ficam: no C6, loja e cidade em largura fixa
+    expect(descricaoDaTransacao(t({ description: "LOJA  FICTICIA ", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA  FICTICIA (2/3)");
+    expect(descricaoDaTransacao(t({ description: "LOJA FICTICIA 02/03", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA FICTICIA (02/03)");
+    expect(descricaoDaTransacao(t({ description: "Loja Ficticia 3/3", creditCardMetadata: {} }))).toBe("Loja Ficticia (3/3)");
     expect(descricaoDaTransacao(t({ description: "", descriptionRaw: "RAW TEXTO" }))).toBe("RAW TEXTO");
+  });
+
+  it("texto no formato do extrato: Pix e boleto do Bradesco, '|' do Nubank, DOCTO fora", () => {
+    const d = (description: string) => descricaoDaTransacao(t({ description }));
+    expect(d("PIX ENVIADO - DES FULANO DE TAL SILVA 26/11 - DOCTO: 16564")).toBe("Pix enviado para FULANO DE TAL SILVA");
+    expect(d("PIX QR CODE DINAMICO - DES: PADARIA FICTICIA 05/12 - DOCTO: 1842465")).toBe("Pix enviado para PADARIA FICTICIA");
+    expect(d("PIX RECEBIDO - REM: CICRANO 01/12 - DOCTO: 9")).toBe("Pix recebido de CICRANO");
+    expect(d("PAGTO ELETRON COBRANCA - ESCOLA FICTICIA - DOCTO: 6")).toBe("Pagamento de boleto - ESCOLA FICTICIA");
+    expect(d("RENTAB.INVEST FACILCRED* - DOCTO: 8820193")).toBe("RENTAB.INVEST FACILCRED*");
+    expect(d("DEP DINHEIRO ATM - AG00001MAQ000001SEQ00001")).toBe("DEP DINHEIRO ATM - AG00001MAQ000001SEQ00001");
+    expect(d("Transferência Recebida|FULANO DE TAL")).toBe("Transferência Recebida - FULANO DE TAL");
+    expect(d("Compra no débito|PADARIA FICTICIA")).toBe("Compra no débito - PADARIA FICTICIA");
+  });
+
+  it("resgate do Nubank no Open Finance volta da reserva (não é renda)", () => {
+    for (const description of ["Dinheiro resgatado de Saldo de Investimentos", "Resgate RDB"])
+      expect(transacaoParaLancamento(t({ description, type: "CREDIT", amount: 500 }), ctx(corrente))!.categoria).toBe("Investimentos (Aportes)");
+  });
+
+  it("compra no débito sem a loja: usa o texto bruto ou o estabelecimento", () => {
+    expect(descricaoDaTransacao(t({ description: "DEBITO DE CARTAO", descriptionRaw: "PADARIA FICTICIA FORTALEZA BRA" }))).toBe("Compra no débito - PADARIA FICTICIA FORTALEZA BRA");
+    expect(descricaoDaTransacao(t({ description: "DEBITO DE CARTAO", descriptionRaw: "DEBITO DE CARTAO", merchant: { businessName: "PADARIA FICTICIA LTDA" } }))).toBe("Compra no débito - PADARIA FICTICIA LTDA");
+    expect(descricaoDaTransacao(t({ description: "DEBITO DE CARTAO" }))).toBe("DEBITO DE CARTAO"); // sem a loja em lugar nenhum
+  });
+
+  it("reconhece o texto gravado pela versão anterior (para trocar só o que ninguém editou)", () => {
+    expect(descricaoDaVersaoAnterior(t({ description: "PIX ENVIADO  - DES FULANO 26/11 - DOCTO: 1" }))).toBe("PIX ENVIADO - DES FULANO 26/11 - DOCTO: 1");
+    expect(descricaoDaVersaoAnterior(t({ description: "LOJA  X", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } }))).toBe("LOJA X (2/3)");
   });
 });
 

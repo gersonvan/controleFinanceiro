@@ -12,6 +12,9 @@ const APPS = { "teste-ana-client": "teste-ana-segredo", "teste-bruno-client": "t
 const tokens = new Map(); // accessToken → { clientUserId, clientId }
 const itens = new Map();  // itemId → { clientUserId, clientId }
 let seq = 0;
+// fatura do cartão: "aberta" (compras pendentes) ou "fechada" (a academia confirmou com outro
+// id, a farmácia foi cancelada). POST /__teste/cenario troca.
+let fatura = "aberta";
 
 const dia = (deslocamento) => {
   const d = new Date();
@@ -32,8 +35,16 @@ const transacoes = (accountId) => accountId.endsWith("-cc") ? [
   { id: `${accountId}-t3`, description: "PENDENTE OPEN FINANCE TESTE", amount: -9, date: dia(-1), type: "DEBIT", status: "PENDING" },
   { id: `${accountId}-t4`, description: "ANTIGA OPEN FINANCE TESTE", amount: -50, date: dia(-40), type: "DEBIT", status: "POSTED" },
   { id: `${accountId}-t5`, description: "OUTRA ANTIGA OPEN FINANCE TESTE", amount: -75, date: dia(-45), type: "DEBIT", status: "POSTED" },
+  // como o Bradesco manda: vira "Pix enviado para …", sem o DOCTO
+  { id: `${accountId}-t6`, description: "PIX ENVIADO - DES FULANA OPEN FINANCE TESTE 01/12 - DOCTO: 123", amount: -40, date: dia(-4), type: "DEBIT", status: "POSTED" },
 ] : [
   { id: `${accountId}-t1`, description: "LOJA OPEN FINANCE TESTE", amount: -120, date: dia(-2), type: "DEBIT", status: "POSTED", creditCardMetadata: { installmentNumber: 2, totalInstallments: 3 } },
+  ...(fatura === "aberta" ? [
+    { id: `${accountId}-p1`, description: "ACADEMIA OPEN FINANCE TESTE", amount: -89.9, date: dia(-1), type: "DEBIT", status: "PENDING" },
+    { id: `${accountId}-p2`, description: "FARMACIA OPEN FINANCE TESTE", amount: -30, date: dia(-1), type: "DEBIT", status: "PENDING" },
+  ] : [
+    { id: `${accountId}-p1-ok`, description: "ACADEMIA OPEN FINANCE TESTE", amount: -89.9, date: dia(-1), type: "DEBIT", status: "POSTED" },
+  ]),
 ];
 
 function responder(res, status, corpo) {
@@ -57,6 +68,10 @@ createServer(async (req, res) => {
   if (p === "/auth" && req.method === "POST") {
     if (!APPS[corpo.clientId] || APPS[corpo.clientId] !== corpo.clientSecret) return responder(res, 401, { code: 401, codeDescription: "CLIENT_KEYS_UNAUTHORIZED", message: "Unauthorized" });
     return responder(res, 200, { apiKey: `chave-${corpo.clientId}` });
+  }
+  if (p === "/__teste/cenario" && req.method === "POST") {
+    fatura = corpo.fatura === "fechada" ? "fechada" : "aberta";
+    return responder(res, 200, { fatura });
   }
   if (p === "/__teste/item" && req.method === "POST") {
     const token = tokens.get(corpo.accessToken);

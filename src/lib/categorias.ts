@@ -389,7 +389,7 @@ function regras(d: string, categoriaOriginal: string, tipo: string): string {
 
   if (tipo === "Entrada") {
     // resgate de aplicação: dinheiro guardado voltando — abate o "Guardado", não é renda
-    if (/resgate.*(investimento|cdb|rdb|lci|lca|tesouro)/.test(d)) return "Investimentos (Aportes)";
+    if (/resgat(e|ado).*(investimento|cdb|rdb|lci|lca|tesouro)/.test(d)) return "Investimentos (Aportes)"; // Nubank (Open Finance): "Dinheiro resgatado de Saldo de Investimentos"
     if (d.includes("recebimento salario") || /^(remuneracao\/salario|pagto salario)\b/.test(d)) return "Salário";
     if (d.startsWith("rend pago aplic")) return "Rendimento Investimentos"; // Itaú: aplicação automática
     if (d.startsWith("dev pix") || d.startsWith("cancelamento de compra") || d.startsWith("estorno")) return "Estorno";

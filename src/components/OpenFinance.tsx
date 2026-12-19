@@ -25,7 +25,7 @@ interface Estado {
   contasDoUsuario: { nome: string; banco: string; tipo: string }[];
   conexoes: Conexao[];
 }
-interface Resultado { conexaoId: number; instituicao: string; novos: number; repetidos: number; erro: string | null }
+interface Resultado { conexaoId: number; instituicao: string; novos: number; repetidos: number; atualizados?: number; removidos?: number; erro: string | null }
 
 // os erros do widget vêm como códigos da Pluggy
 function mensagemDoWidget(codigo?: string): string {
@@ -105,10 +105,16 @@ export default function OpenFinance() {
   const sincronizar = (conexaoId?: number) => fazer(conexaoId ? `sinc-${conexaoId}` : "sinc", async () => {
     const { resultados } = (await enviar("POST", { acao: "sincronizar", ...(conexaoId ? { conexaoId } : {}) })) as { resultados: Resultado[] };
     const novos = resultados.reduce((a, r) => a + r.novos, 0);
+    const atualizados = resultados.reduce((a, r) => a + (r.atualizados ?? 0), 0);
+    const removidos = resultados.reduce((a, r) => a + (r.removidos ?? 0), 0);
+    const extra = [
+      atualizados && `${atualizados} atualizado(s)`,
+      removidos && `${removidos} compra(s) pendente(s) cancelada(s) no banco, removida(s)`,
+    ].filter(Boolean).map((t) => ` ${t}.`).join("");
     const comErro = resultados.filter((r) => r.erro);
     setAviso(comErro.length
-      ? `${novos} lançamento(s) novo(s). ${comErro.map((r) => `${r.instituicao || "Conexão"}: ${r.erro}`).join(" ")}`
-      : novos ? `${novos} lançamento(s) novo(s) trazido(s).` : "Tudo em dia: nenhum lançamento novo.");
+      ? `${novos} lançamento(s) novo(s).${extra} ${comErro.map((r) => `${r.instituicao || "Conexão"}: ${r.erro}`).join(" ")}`
+      : (novos ? `${novos} lançamento(s) novo(s) trazido(s).` : "Tudo em dia: nenhum lançamento novo.") + extra);
     await carregar();
   });
 

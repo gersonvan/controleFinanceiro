@@ -3,23 +3,31 @@
 //
 // Cada conta conectada com destino escolhido busca as transações desde a data
 // escolhida (depois, os últimos 35 dias) e cria só as que faltam:
-// - o id da transação (idExterno) nunca entra duas vezes;
-// - o que já veio por extrato (mesma data, descrição e valor) também não.
+// - o id da transação (idExterno) nunca entra duas vezes: o que já entrou só é atualizado
+//   (pendente que confirmou; texto no formato novo, se ninguém o editou; categoria vazia);
+// - o que já veio por extrato (mesma conta e valor, data perto ou mesma fatura) também não;
+// - compra pendente do cartão que voltou com outro id é a mesma; a que sumiu foi cancelada.
 // Cada rodada que cria lançamentos registra uma Importação por conta: dá para desfazer.
 import { prisma } from "./db";
+import type { Prisma } from "@prisma/client";
 import { dadosDoUsuario, escopoDoUsuario } from "./tenant";
 import { carregarMemoriaCategorizacao } from "./memoria";
 import { aplicarPadroes } from "./reembolso-dados";
 import { atualizarSaldoConta } from "./reserva-dados";
 import { ErroPluggy, type ClientePluggy } from "./pluggy";
 import { pluggyDoUsuario } from "./open-finance-dados";
-import { criarConciliador, inicioDaBusca, nomeDaContaPluggy, situacaoDoItem, transacaoParaLancamento, type ContaPluggy, type LancamentoDoOpenFinance } from "./open-finance";
+import {
+  criarConciliador, descricaoDaVersaoAnterior, inicioDaBusca, nomeDaContaPluggy, situacaoDoItem, transacaoParaLancamento,
+  type ContaPluggy, type LancamentoDoOpenFinance, type TransacaoPluggy,
+} from "./open-finance";
 
 export interface ResultadoSincronizacao {
   conexaoId: number;
   instituicao: string;
   novos: number;
   repetidos: number;
+  atualizados: number;   // já estavam no Prumo e mudaram (pendente que confirmou, texto, categoria vazia)
+  removidos: number;     // compras pendentes que o banco cancelou
   porConta: { conta: string; novos: number }[];
   erro: string | null;
 }
@@ -65,7 +73,7 @@ export async function atualizarConexao(userId: string, conexaoId: number, pluggy
 }
 
 export async function sincronizarConexao(userId: string, conexaoId: number, hoje = new Date(), cliente?: ClientePluggy): Promise<ResultadoSincronizacao> {
-  const vazio = { conexaoId, instituicao: "", novos: 0, repetidos: 0, porConta: [] as { conta: string; novos: number }[] };
+  const vazio = { conexaoId, instituicao: "", novos: 0, repetidos: 0, atualizados: 0, removidos: 0, porConta: [] as { conta: string; novos: number }[] };
   let instituicao = "";
   try {
     const pluggy = cliente ?? await pluggyDoUsuario(userId);
@@ -82,14 +90,17 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
 
     const [memoria, existentes] = await Promise.all([
       carregarMemoriaCategorizacao(userId),
-      prisma.lancamento.findMany({ where: escopoDoUsuario(userId), select: { conta: true, data: true, valor: true, mesReferencia: true, idExterno: true } }),
+      prisma.lancamento.findMany({
+        where: escopoDoUsuario(userId),
+        select: { id: true, conta: true, data: true, valor: true, mesReferencia: true, idExterno: true, descricao: true, categoria: true, status: true },
+      }),
     ]);
-    const ids = new Set(existentes.map((l) => l.idExterno).filter((x): x is string => !!x));
+    const porId = new Map(existentes.filter((l) => l.idExterno).map((l) => [l.idExterno!, l]));
     // só os que não vieram do Open Finance (extrato ou à mão): duas compras iguais vindas
     // pelo Open Finance, com ids diferentes, são duas
     const jaNoExtrato = criarConciliador(existentes.filter((l) => !l.idExterno));
 
-    let novosTotal = 0, repetidos = 0;
+    let novosTotal = 0, repetidos = 0, atualizados = 0, removidos = 0;
     const porConta: { conta: string; novos: number }[] = [];
     for (const cc of ativas) {
       const contaPluggy = contas.find((c) => c.id === cc.accountId);
@@ -102,12 +113,40 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
       ]);
       const fonte = `Open Finance · ${instituicao}`.slice(0, 120);
       const lidos = transacoes
-        .map((t) => transacaoParaLancamento(t, { conta, contaPluggy, faturas, fonte, memoria }))
-        .filter((l): l is LancamentoDoOpenFinance => !!l && l.data.getTime() >= cc.desde!.getTime());
-      const novos = lidos.filter(
-        (l) => !ids.has(l.idExterno) && !jaNoExtrato({ ...l, fatura: cartao ? l.mesReferencia : null }),
-      );
-      repetidos += lidos.length - novos.length;
+        .map((t) => ({ t, l: transacaoParaLancamento(t, { conta, contaPluggy, faturas, fonte, memoria }) }))
+        .filter((x): x is { t: TransacaoPluggy; l: LancamentoDoOpenFinance } => !!x.l && x.l.data.getTime() >= cc.desde!.getTime());
+      const vieram = new Set(lidos.map(({ l }) => l.idExterno));
+      // compras pendentes desta conta: a que voltar com outro id é a mesma; a que sumir foi cancelada
+      const pendentes = existentes.filter((e) => e.conta === conta && e.idExterno && e.status === "Pendente" && !vieram.has(e.idExterno));
+      const mudancas: { id: number; data: Prisma.LancamentoUpdateInput }[] = [];
+      const novos: LancamentoDoOpenFinance[] = [];
+      for (const { t, l } of lidos) {
+        const ja = porId.get(l.idExterno);
+        if (ja) {
+          const m = mudancaDoExistente(ja, l, t);
+          if (m) mudancas.push({ id: ja.id, data: m });
+          continue;
+        }
+        const i = pendentes.findIndex((p) => Math.round(p.valor * 100) === Math.round(l.valor * 100) && Math.abs(p.data.getTime() - l.data.getTime()) <= 5 * 86_400_000);
+        if (i >= 0) {
+          const [p] = pendentes.splice(i, 1);
+          mudancas.push({ id: p.id, data: { ...dadosDaTransacao(l), ...(p.categoria ? {} : { categoria: l.categoria || null }) } });
+          porId.set(l.idExterno, { ...p, idExterno: l.idExterno });
+          continue;
+        }
+        if (jaNoExtrato({ ...l, fatura: cartao ? l.mesReferencia : null })) { repetidos++; continue; }
+        novos.push(l);
+      }
+      const inicio = inicioDaBusca(cc.desde!, cc.sincronizadaEm).getTime();
+      const cancelados = pendentes.filter((p) => p.data.getTime() >= inicio).map((p) => p.id);
+      if (mudancas.length || cancelados.length) {
+        await prisma.$transaction([
+          ...mudancas.map((m) => prisma.lancamento.update({ where: { id: m.id, userId }, data: m.data })),
+          prisma.lancamento.deleteMany({
+            where: escopoDoUsuario(userId, { id: { in: cancelados }, status: "Pendente", reembolsosRecebidos: { none: {} }, reembolsosFeitos: { none: {} } }),
+          }),
+        ]).then((r) => { atualizados += mudancas.length; removidos += (r.at(-1) as { count: number }).count; });
+      }
 
       if (novos.length > 0) {
         const criados = await prisma.$transaction(async (tx) => {
@@ -117,14 +156,13 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
           return tx.lancamento.createManyAndReturn({
             data: novos.map((l) => dadosDoUsuario(userId, {
               data: l.data, descricao: l.descricao, categoria: l.categoria || null, valor: l.valor, tipo: l.tipo,
-              conta: l.conta, status: "Paga", fonte: l.fonte, mesReferencia: l.mesReferencia,
+              conta: l.conta, status: l.status, fonte: l.fonte, mesReferencia: l.mesReferencia,
               importacaoId: importacao.id, idExterno: l.idExterno,
             })),
             skipDuplicates: true, // corrida com outra sincronização: o índice único (userId, idExterno) segura
             select: { id: true, valor: true },
           });
         });
-        novos.forEach((l) => ids.add(l.idExterno));
         novosTotal += criados.length;
         porConta.push({ conta, novos: criados.length });
         await aplicarPadroes(userId, criados.filter((c) => c.valor > 0).map((c) => c.id));
@@ -144,13 +182,43 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
     }
 
     await prisma.conexaoBancaria.update({ where: { id: conexao.id }, data: { sincronizadaEm: hoje } });
-    return { conexaoId, instituicao, novos: novosTotal, repetidos, porConta, erro: null };
+    return { conexaoId, instituicao, novos: novosTotal, repetidos, atualizados, removidos, porConta, erro: null };
   } catch (e) {
     const erro = e instanceof ErroPluggy ? e.message : "Erro inesperado ao sincronizar.";
     if (!(e instanceof ErroPluggy)) console.error("Erro ao sincronizar Open Finance", e);
     await prisma.conexaoBancaria.updateMany({ where: escopoDoUsuario(userId, { id: conexaoId }), data: { erro } });
     return { ...vazio, instituicao, erro };
   }
+}
+
+/** Campos que a Pluggy pode mudar quando a compra pendente confirma. */
+function dadosDaTransacao(l: LancamentoDoOpenFinance) {
+  return { idExterno: l.idExterno, status: l.status, data: l.data, valor: l.valor, tipo: l.tipo, descricao: l.descricao, mesReferencia: l.mesReferencia };
+}
+
+/**
+ * O que atualizar num lançamento que já veio do Open Finance. Pendente: tudo o que a Pluggy
+ * mandar. Confirmado: só o texto (se ainda for o que o Prumo gravou, ninguém editou) e a
+ * categoria vazia — valor, data e categoria escolhida pela pessoa ficam.
+ */
+function mudancaDoExistente(
+  ja: { descricao: string; categoria: string | null; status: string; data: Date; valor: number; mesReferencia: Date | null },
+  l: LancamentoDoOpenFinance,
+  t: TransacaoPluggy,
+): Prisma.LancamentoUpdateInput | null {
+  const m: Prisma.LancamentoUpdateInput = {};
+  if (ja.status === "Pendente") {
+    const d = dadosDaTransacao(l);
+    if (d.status !== ja.status) m.status = d.status;
+    if (d.data.getTime() !== ja.data.getTime()) m.data = d.data;
+    if (Math.round(d.valor * 100) !== Math.round(ja.valor * 100)) { m.valor = d.valor; m.tipo = d.tipo; }
+    if (d.mesReferencia.getTime() !== ja.mesReferencia?.getTime()) m.mesReferencia = d.mesReferencia;
+    if (d.descricao !== ja.descricao) m.descricao = d.descricao;
+  } else if (l.descricao !== ja.descricao && ja.descricao === descricaoDaVersaoAnterior(t)) {
+    m.descricao = l.descricao;
+  }
+  if (!ja.categoria && l.categoria) m.categoria = l.categoria;
+  return Object.keys(m).length ? m : null;
 }
 
 export async function sincronizarUsuario(userId: string, hoje = new Date()) {

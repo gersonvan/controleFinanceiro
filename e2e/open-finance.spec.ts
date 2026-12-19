@@ -33,6 +33,7 @@ const doOpenFinance = async (request: APIRequestContext) => {
 
 test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta", async ({ page }) => {
   const erros = vigiarErros(page);
+  await page.request.post(`${PLUGGY}/__teste/cenario`, { data: { fatura: "aberta" } });
   await entrar(page, "Ana");
   await page.goto("/configuracoes/open-finance");
 
@@ -70,13 +71,19 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await expect(page.locator("[data-pendentes]")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
-  await expect(page.getByRole("status")).toContainText("3 lançamento(s) novo(s)");
-  // pendente e antiga não entram; parcela na descrição; cartão na conta de crédito
-  expect(await doOpenFinance(page.request)).toEqual([
+  await expect(page.getByRole("status")).toContainText("6 lançamento(s) novo(s)");
+  // pendente da conta corrente e antiga não entram; a do cartão (fatura aberta) entra;
+  // parcela e texto no formato do extrato; cartão na conta de crédito
+  const primeiros = await doOpenFinance(page.request);
+  expect(primeiros).toHaveLength(6);
+  expect(primeiros).toEqual(expect.arrayContaining([
     expect.objectContaining({ descricao: "LOJA OPEN FINANCE TESTE (2/3)", valor: -120, tipo: "Saída", conta: "Nubank · Crédito" }),
+    expect.objectContaining({ descricao: "ACADEMIA OPEN FINANCE TESTE", valor: -89.9, conta: "Nubank · Crédito" }),
+    expect.objectContaining({ descricao: "FARMACIA OPEN FINANCE TESTE", valor: -30, conta: "Nubank · Crédito" }),
     expect.objectContaining({ descricao: "PADARIA OPEN FINANCE TESTE", valor: -25.5, tipo: "Saída", conta: "Nubank · Débito" }),
     expect.objectContaining({ descricao: "PIX RECEBIDO OPEN FINANCE TESTE", valor: 100, tipo: "Entrada", conta: "Nubank · Débito" }),
-  ]);
+    expect.objectContaining({ descricao: "Pix enviado para FULANA OPEN FINANCE TESTE", valor: -40, conta: "Nubank · Débito" }),
+  ]));
 
   // de novo: nada se repete
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
@@ -104,12 +111,21 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   expect(rotina.ok()).toBe(true);
   expect(await rotina.json()).toMatchObject({ ok: true, novos: 0, comErro: 0 });
 
+  // a fatura fechou: a academia confirmou (com outro id) e continua uma só; a farmácia foi cancelada e sai
+  await page.request.post(`${PLUGGY}/__teste/cenario`, { data: { fatura: "fechada" } });
+  await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
+  await expect(page.getByRole("status")).toContainText("1 atualizado(s)");
+  await expect(page.getByRole("status")).toContainText("1 compra(s) pendente(s) cancelada(s)");
+  const depois = (await doOpenFinance(page.request)).map((l) => l.descricao);
+  expect(depois.filter((d) => d === "ACADEMIA OPEN FINANCE TESTE")).toHaveLength(1);
+  expect(depois).not.toContain("FARMACIA OPEN FINANCE TESTE");
+
   // desconectar: a conexão sai, os lançamentos ficam
   page.once("dialog", (d) => void d.accept());
   await page.getByRole("button", { name: /^Desconectar/ }).click();
   await expect(page.getByRole("status")).toContainText("Banco desconectado");
   await expect(page.locator("[data-conexao]")).toHaveCount(0);
-  expect(await doOpenFinance(page.request)).toHaveLength(4);
+  expect(await doOpenFinance(page.request)).toHaveLength(6);
   // o 400 da chave errada é esperado (o navegador o registra no console)
   expect(erros.filter((e) => !e.includes("status of 400"))).toEqual([]);
 });
