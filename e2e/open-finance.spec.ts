@@ -131,12 +131,13 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
     `${br(-5)};SORVETERIA DO EXTRATO TESTE;;17,49`,     // = "DEBITO DE CARTAO" do Open Finance
     `${br(-3)};PADARIA COM OUTRO TEXTO NO EXTRATO;;25,50`, // = PADARIA do Open Finance (texto com informação fica)
     `${br(-30)};SO NO EXTRATO TESTE;;11,11`,               // não veio pelo Open Finance
+    `${br(-41)};PIX ENVIADO;;50,00`,                       // sem nome, = lançamento já gravado (outro formato do extrato)
   ].join("\n");
   const imp = await page.request.post("/api/importar", { multipart: {
     perfilId: String(perfil.id), file: { name: "extrato-of.csv", mimeType: "text/csv", buffer: Buffer.from(extrato) },
   } });
   expect(imp.status()).toBe(200);
-  expect(await imp.json()).toMatchObject({ novos: 1, doOpenFinance: 2, completados: 1 });
+  expect(await imp.json()).toMatchObject({ novos: 1, doOpenFinance: 2, completados: 1, duplicados: 1 });
   const buscar = async (texto: string) =>
     ((await (await page.request.get(`/api/lancamentos?limit=50&busca=${encodeURIComponent(texto)}`)).json()).lancamentos as { descricao: string; idExterno?: string }[]);
   expect(await buscar("SORVETERIA DO EXTRATO TESTE")).toHaveLength(1);

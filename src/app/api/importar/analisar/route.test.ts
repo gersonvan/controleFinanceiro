@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/session", () => ({ getSessionUserId: mocks.getSessionUserId }));
 vi.mock("@/lib/importacao/perfis-nativos", () => ({ ensureBuiltinPerfis: vi.fn() }));
+vi.mock("@/lib/contas", async (original) => ({
+  ...(await original<typeof import("@/lib/contas")>()),
+  resolverConta: async () => ({ ok: true as const, nome: "Itaú · Débito" }),
+}));
 vi.mock("@/lib/db", () => ({
   prisma: {
     perfilImportacao: { findFirst: mocks.perfilFindFirst },

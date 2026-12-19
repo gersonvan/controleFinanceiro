@@ -13,6 +13,7 @@ import { ensureBuiltinPerfis } from "@/lib/importacao/perfis-nativos";
 import { conferirFatura, type ConferenciaFatura } from "@/lib/importacao/conferencia";
 import { bancoTipoDoPerfil, resolverConta } from "@/lib/contas";
 import { completarComArquivo } from "@/lib/open-finance";
+import { semGenericosRepetidos } from "@/lib/importacao/genericos";
 
 export interface AnaliseArquivo {
   formato: "ofx" | "pdf" | "csv";
@@ -132,17 +133,18 @@ export async function POST(req: NextRequest) {
     select: { id: true, data: true, descricao: true, valor: true, conta: true, mesReferencia: true, categoria: true, idExterno: true },
   });
   const chaves = new Set(existentes.map(chaveLancamento));
-  const duplicados = lancamentos.filter((l) => chaves.has(chaveLancamento(l))).length;
+  const exatos = lancamentos.filter((l) => chaves.has(chaveLancamento(l)));
   // o que o Open Finance já trouxe para a conta de destino (quando ela é uma só)
   const { banco: idBanco, tipo } = bancoTipoDoPerfil(perfil);
-  const destino = existentes.some((e) => e.idExterno) ? await resolverConta(userId, idBanco, tipo, undefined) : null;
-  const doOpenFinance = destino?.ok
-    ? completarComArquivo(
-        existentes.filter((e) => e.idExterno && e.conta === destino.nome),
-        lancamentos.filter((l) => !chaves.has(chaveLancamento(l))).map((l) => ({ ...l, conta: destino.nome })),
-        perfil.usaMesReferencia,
-      ).jaVieram
-    : 0;
+  const destino = existentes.length ? await resolverConta(userId, idBanco, tipo, undefined) : null;
+  const conta = destino?.ok ? destino.nome : null; // mais de uma conta do banco: a prévia não sabe qual
+  const restantes = lancamentos.filter((l) => !chaves.has(chaveLancamento(l))).map((l) => ({ ...l, conta: conta ?? l.conta }));
+  const comOpenFinance = conta
+    ? completarComArquivo(existentes.filter((e) => e.idExterno && e.conta === conta), restantes, perfil.usaMesReferencia)
+    : { novas: restantes, jaVieram: 0 };
+  const doOpenFinance = comOpenFinance.jaVieram;
+  const genericas = semGenericosRepetidos(existentes.filter((e) => !e.idExterno), exatos, comOpenFinance.novas).repetidas;
+  const duplicados = exatos.length + genericas;
   const dataValor = new Set(existentes.filter((e) => !e.idExterno).map(chaveDataValor));
   const suspeitos = lancamentos.filter(
     (l) => !chaves.has(chaveLancamento(l)) && !ehParcela(l.descricao) && dataValor.has(chaveDataValor(l))

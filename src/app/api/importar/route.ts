@@ -18,6 +18,7 @@ import { ajustesSchema, aplicarAjustes, dataDaLinha, type AjustesLeitura } from 
 import { categoriaNaFatura, type LancamentoImportado } from "@/lib/importacao/tipos";
 import { mapearCategoria } from "@/lib/categorias";
 import { completarComArquivo } from "@/lib/open-finance";
+import { semGenericosRepetidos } from "@/lib/importacao/genericos";
 
 const importacaoSchema = z.object({
   perfilId: idSchema,
@@ -151,7 +152,13 @@ export async function POST(req: NextRequest) {
   const existingKeys = new Set(existing.map(chaveLancamento));
   const semRepetir = lancamentos.filter((l) => !existingKeys.has(chaveLancamento(l)));
   // o que já veio pelo Open Finance (outro texto) não entra de novo: o arquivo completa o texto e a categoria
-  const { novas: novos, completar, jaVieram } = completarComArquivo(existing.filter((e) => e.idExterno), semRepetir, perfil.usaMesReferencia);
+  const { novas, completar, jaVieram } = completarComArquivo(existing.filter((e) => e.idExterno), semRepetir, perfil.usaMesReferencia);
+  // linha sem nome ("PIX ENVIADO") já gravada por outro formato do extrato (o PDF traz o nome)
+  const { novas: novos, repetidas: genericasRepetidas } = semGenericosRepetidos(
+    existing.filter((e) => !e.idExterno),
+    lancamentos.filter((l) => existingKeys.has(chaveLancamento(l))),
+    novas,
+  );
   if (completar.length) {
     await prisma.$transaction(completar.map(({ id, ...data }) => prisma.lancamento.update({ where: { id, userId }, data })));
   }
@@ -203,7 +210,7 @@ export async function POST(req: NextRequest) {
     conta: destino.nome,
     processados: lancamentos.length,
     novos: novos.length,
-    duplicados: lancamentos.length - semRepetir.length,
+    duplicados: lancamentos.length - semRepetir.length + genericasRepetidas,
     doOpenFinance: jaVieram,          // já tinham vindo pelo Open Finance: não entraram de novo
     completados: completar.length,    // desses, os que ganharam texto ou categoria do arquivo
     reembolsosVinculados,
