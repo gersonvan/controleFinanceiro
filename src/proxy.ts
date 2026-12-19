@@ -42,6 +42,7 @@ export default auth((req) => {
 export const config = {
   // o /login entra (precisa da CSP); a sessão só é exigida fora dele
   matcher: [
-    "/((?!api/auth|_next/static|_next/image|favicon.ico).*)",
+    // manifesto e ícones do app instalável: o navegador os busca sem a sessão
+    "/((?!api/auth|_next/static|_next/image|favicon.ico|manifest.webmanifest|icones/).*)",
   ],
 };

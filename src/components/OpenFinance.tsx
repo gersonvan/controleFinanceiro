@@ -25,7 +25,7 @@ interface Estado {
   contasDoUsuario: { nome: string; banco: string; tipo: string }[];
   conexoes: Conexao[];
 }
-interface Resultado { conexaoId: number; instituicao: string; novos: number; repetidos: number; atualizados?: number; removidos?: number; erro: string | null }
+interface Resultado { conexaoId: number; instituicao: string; novos: number; repetidos: number; atualizados?: number; removidos?: number; anotados?: number; erro: string | null }
 
 // os erros do widget vêm como códigos da Pluggy
 function mensagemDoWidget(codigo?: string): string {
@@ -107,7 +107,9 @@ export default function OpenFinance() {
     const novos = resultados.reduce((a, r) => a + r.novos, 0);
     const atualizados = resultados.reduce((a, r) => a + (r.atualizados ?? 0), 0);
     const removidos = resultados.reduce((a, r) => a + (r.removidos ?? 0), 0);
+    const anotados = resultados.reduce((a, r) => a + (r.anotados ?? 0), 0);
     const extra = [
+      anotados && `${anotados} com a categoria que você anotou`,
       atualizados && `${atualizados} atualizado(s)`,
       removidos && `${removidos} compra(s) pendente(s) cancelada(s) no banco, removida(s)`,
     ].filter(Boolean).map((t) => ` ${t}.`).join("");

@@ -43,6 +43,7 @@ O projeto utiliza o **Next.js App Router** (introduzido no Next.js 13) com Turbo
 | `DivisaoDoMes` | `src/components/financas/DivisaoDoMes.tsx` | Cartão 50/30/20 compacto: uma barra por fatia com a meta marcada e as categorias de cada fatia (o que ficou sem fatia vai para o "Fique de olho") |
 | `ResumoDoPeriodo`, `FiqueDeOlho`, `ParaOndeFoi`, `UltimosMeses` | `src/components/dashboard/` | Os blocos do Dashboard; avisos e totais vêm de `src/lib/dashboard.ts` (`montarAvisos`, `agregarDashboard`, `projecaoDasSaidas`) |
 | `NavegadorMes` | `src/components/financas/NavegadorMes.tsx` | Cabeçalho das páginas `/financas/*`: voltar e trocar de mês pela URL (`?ano&mes`) |
+| `AnotarPage` | `src/app/anotar/page.tsx` | Anotar gasto no celular: valor, Hoje/Ontem, categoria por atalho ou lista, nota; listas "Esperando o banco" e "Já chegaram do banco" (`/api/anotacoes`) |
 | `OpenFinance` | `src/components/OpenFinance.tsx` | Configurações → Open Finance: abre o widget da Pluggy (`pluggy-connect-sdk`, carregado sob demanda), registra a conexão, escolhe destino e data de cada conta conectada, sincroniza, reconecta e desconecta (`/api/open-finance`) |
 | `ContasTipo` | `src/components/ContasTipo.tsx` | Seção Contas de Configurações: alterna corrente/cartão (`/api/contas`) |
 | `CategoriaSelect` | `src/components/CategoriaSelect.tsx` | Select de categorias agrupado em Saídas/Entradas |
@@ -84,6 +85,7 @@ Ao finalizar:
 | Entrada | Rota(s) |
 |---|---|
 | Dashboard | `/` |
+| Anotar gasto | `/anotar` (no celular também o botão "+ Anotar" no cabeçalho e o atalho do ícone do app) |
 | Planejamento | `/planejamento` |
 | Lançamentos | `/lancamentos` · └ Importar extratos (`/importar`), Revisar categorias (`/lancamentos/revisar`) |
 | Ferramentas | Desafios (`/desafios`), Matriz (`/matriz`), Previsão (`/previsao`), Reserva (`/reserva`), Empréstimos (`/emprestimos`) |

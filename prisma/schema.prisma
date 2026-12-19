@@ -7,28 +7,30 @@ datasource db {
 }
 
 model Lancamento {
-  id            Int       @id @default(autoincrement())
-  data          DateTime
-  descricao     String
-  categoria     String?
-  valor         Float
-  tipo          String
-  conta         String
-  status        String    @default("Paga")
-  fonte         String?
-  mesReferencia DateTime?
-  pessoa        String?
-  userId        String    @default("")
-  createdAt     DateTime  @default(now())
+  id                  Int         @id @default(autoincrement())
+  data                DateTime
+  descricao           String
+  categoria           String?
+  valor               Float
+  tipo                String
+  conta               String
+  status              String      @default("Paga")
+  fonte               String?
+  mesReferencia       DateTime?
+  pessoa              String?
+  userId              String      @default("")
+  createdAt           DateTime    @default(now())
   /// Soma dos reembolsos vinculados a este gasto (positivo). Mantido por src/lib/reembolso-dados.ts
-  valorReembolsado Float  @default(0)
+  valorReembolsado    Float       @default(0)
   reembolsosRecebidos Reembolso[] @relation("GastoReembolsado")
   reembolsosFeitos    Reembolso[] @relation("PixDeReembolso")
   /// Importação de arquivo que criou o lançamento (para desfazer); null = manual ou anterior a 10/2026
-  importacaoId  Int?
-  importacao    Importacao? @relation(fields: [importacaoId], references: [id], onDelete: SetNull)
+  importacaoId        Int?
+  importacao          Importacao? @relation(fields: [importacaoId], references: [id], onDelete: SetNull)
   /// Id da transação na origem (Open Finance pela Pluggy): a mesma transação nunca entra duas vezes
-  idExterno     String?
+  idExterno           String?
+  /// Gasto anotado na hora (tela Anotar) que deu a categoria a este lançamento
+  anotacao            Anotacao?
 
   @@unique([userId, idExterno])
   @@index([userId])
@@ -53,7 +55,7 @@ model UserProfile {
 
   // Fotografia do mês
   margemPercentual      Float     @default(20) // reserva sobre as entradas
-  fotografiaConcluidaEm DateTime?               // null = dashboard lembra de fazer
+  fotografiaConcluidaEm DateTime? // null = dashboard lembra de fazer
 
   // Previsão: categorias que o usuário marcou como encerradas (valem zero)
   previsaoEncerradas String[] @default([])
@@ -63,12 +65,12 @@ model UserProfile {
 model PlanejamentoItem {
   id            Int      @id @default(autoincrement())
   userId        String
-  grupo         String   // "entrada" | "fixo" | "variavel" | "sazonal" | "parcela"
+  grupo         String // "entrada" | "fixo" | "variavel" | "sazonal" | "parcela"
   descricao     String
-  categoria     String   // sempre uma de CATEGORIAS
-  valor         Float    // positivo; unidade definida por periodicidade
+  categoria     String // sempre uma de CATEGORIAS
+  valor         Float // positivo; unidade definida por periodicidade
   periodicidade String   @default("mensal") // "mensal" | "semanal" | "anual"
-  parcelaAtual  Int?     // só grupo "parcela"
+  parcelaAtual  Int? // só grupo "parcela"
   parcelaTotal  Int?
   ordem         Int      @default(0)
   createdAt     DateTime @default(now())
@@ -92,26 +94,26 @@ model MemoriaIA {
 // - builtin != null  -> usa um dos parsers legados (parsers.ts), compatibilidade
 // - builtin == null  -> usa o motor genérico (lib/importacao/engine.ts)
 model PerfilImportacao {
-  id            Int      @id @default(autoincrement())
-  userId        String
-  nome          String   // ex: "C6 Crédito", "Itaú Extrato"
-  conta         String   // nome da conta atribuído aos lançamentos
-  formato       String   @default("csv") // "csv" | "ofx"
+  id      Int    @id @default(autoincrement())
+  userId  String
+  nome    String // ex: "C6 Crédito", "Itaú Extrato"
+  conta   String // nome da conta atribuído aos lançamentos
+  formato String @default("csv") // "csv" | "ofx"
 
   // CSV: configuração de leitura
-  delimitador   String   @default(",")   // "," ";" "\t"
-  linhasPular   Int      @default(0)      // linhas de cabeçalho a ignorar
-  formatoData   String   @default("DD/MM/AAAA") // DD/MM/AAAA | AAAA-MM-DD | DD-MM-AAAA | MM/DD/AAAA
+  delimitador String @default(",") // "," ";" "\t"
+  linhasPular Int    @default(0) // linhas de cabeçalho a ignorar
+  formatoData String @default("DD/MM/AAAA") // DD/MM/AAAA | AAAA-MM-DD | DD-MM-AAAA | MM/DD/AAAA
 
   // CSV: mapeamento de colunas (índice baseado em 0)
-  modoValor     String   @default("unica") // "unica" | "separadas"
-  colData       Int?
-  colDescricao  Int?
-  colParcela    Int?
-  colValor      Int?     // modoValor = "unica"
-  colEntrada    Int?     // modoValor = "separadas"
-  colSaida      Int?     // modoValor = "separadas"
-  inverterSinal Boolean  @default(false)  // faturas de cartão: positivo = saída
+  modoValor           String  @default("unica") // "unica" | "separadas"
+  colData             Int?
+  colDescricao        Int?
+  colParcela          Int?
+  colValor            Int? // modoValor = "unica"
+  colEntrada          Int? // modoValor = "separadas"
+  colSaida            Int? // modoValor = "separadas"
+  inverterSinal       Boolean @default(false) // faturas de cartão: positivo = saída
   // Descrição completa: coluna que complementa a descrição (ex.: "Detalhes") e
   // linhas sem data logo abaixo do lançamento que trazem o resto dela
   colComplemento      Int?
@@ -121,19 +123,19 @@ model PerfilImportacao {
   usaMesReferencia Boolean @default(false)
 
   // Compatibilidade com parsers legados (null para perfis genéricos)
-  builtin       String?
+  builtin String?
 
   // Visibilidade na tela de importação (usuário ativa/desativa em Configurações)
-  banco         String?  // perfis nativos: derivado da chave; personalizados: escolhido pelo usuário
-  tipoConta     String?  // "corrente" | "cartao" — a conta é banco + tipo (lib/bancos.ts)
-  ativo         Boolean  @default(true)
+  banco     String? // perfis nativos: derivado da chave; personalizados: escolhido pelo usuário
+  tipoConta String? // "corrente" | "cartao" — a conta é banco + tipo (lib/bancos.ts)
+  ativo     Boolean @default(true)
 
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  @@index([userId])
   // Um perfil nativo por usuário; perfis personalizados (builtin null) não colidem.
   @@unique([userId, builtin])
+  @@index([userId])
 }
 
 /// Open Finance pela Pluggy (src/lib/open-finance.ts): um item da Pluggy por banco
@@ -169,20 +171,20 @@ model CredencialPluggy {
 /// Uma conta (ou cartão) de uma conexão e para qual conta do Prumo vão os lançamentos.
 /// Sem conta escolhida (conta = null) ou com ignorar = true, não sincroniza.
 model ContaConectada {
-  id         Int             @id @default(autoincrement())
-  userId     String
-  conexaoId  Int
-  conexao    ConexaoBancaria @relation(fields: [conexaoId], references: [id], onDelete: Cascade)
-  accountId  String
-  nomeOrigem String          @default("") // como a Pluggy chama a conta ("Nubank Ultravioleta · 1234")
-  tipoOrigem String          @default("") // BANK | CREDIT
-  conta      String?
-  desde      DateTime?       // só transações a partir desta data: o que veio antes por extrato não se repete
-  ignorar    Boolean         @default(false)
-  saldo      Float?
+  id             Int             @id @default(autoincrement())
+  userId         String
+  conexaoId      Int
+  conexao        ConexaoBancaria @relation(fields: [conexaoId], references: [id], onDelete: Cascade)
+  accountId      String
+  nomeOrigem     String          @default("") // como a Pluggy chama a conta ("Nubank Ultravioleta · 1234")
+  tipoOrigem     String          @default("") // BANK | CREDIT
+  conta          String?
+  desde          DateTime? // só transações a partir desta data: o que veio antes por extrato não se repete
+  ignorar        Boolean         @default(false)
+  saldo          Float?
   /// última busca desta conta; trocar o destino ou a data zera (busca de novo desde "desde")
   sincronizadaEm DateTime?
-  createdAt  DateTime        @default(now())
+  createdAt      DateTime        @default(now())
 
   @@unique([conexaoId, accountId])
   @@index([userId])
@@ -194,9 +196,9 @@ model ContaConectada {
 model Conta {
   id        Int      @id @default(autoincrement())
   userId    String
-  nome      String   // gerado por lib/bancos.ts nomeDaConta (ex.: "Nubank · Crédito"); é o que os lançamentos guardam
+  nome      String // gerado por lib/bancos.ts nomeDaConta (ex.: "Nubank · Crédito"); é o que os lançamentos guardam
   banco     String   @default("outro") // id de BANCOS em lib/bancos.ts
-  apelido   String   @default("")      // distingue duas contas do mesmo banco e tipo; nome livre do banco "outro"
+  apelido   String   @default("") // distingue duas contas do mesmo banco e tipo; nome livre do banco "outro"
   tipo      String   @default("corrente") // "corrente" (Débito) | "cartao" (Crédito)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -211,7 +213,7 @@ model Reembolso {
   userId    String
   entradaId Int
   saidaId   Int
-  valor     Float      // parte do Pix atribuída a este gasto (positivo)
+  valor     Float // parte do Pix atribuída a este gasto (positivo)
   createdAt DateTime   @default(now())
   entrada   Lancamento @relation("PixDeReembolso", fields: [entradaId], references: [id], onDelete: Cascade)
   saida     Lancamento @relation("GastoReembolsado", fields: [saidaId], references: [id], onDelete: Cascade)
@@ -227,11 +229,11 @@ model Reserva {
   userId          String
   nome            String
   tipo            String   @default("investimento") // "investimento" | "previdencia" | "conta"
-  bloqueada       Boolean  @default(false)           // ex.: previdência até a portabilidade
+  bloqueada       Boolean  @default(false) // ex.: previdência até a portabilidade
   saldoInformado  Float
   dataSaldo       DateTime
-  conta           String?  // conta dos lançamentos que movimentam esta reserva (ex.: "Sofisa")
-  filtroDescricao String?  // opcional: só lançamentos cuja descrição contém isto (ex.: "RDB")
+  conta           String? // conta dos lançamentos que movimentam esta reserva (ex.: "Sofisa")
+  filtroDescricao String? // opcional: só lançamentos cuja descrição contém isto (ex.: "RDB")
   observacao      String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -258,16 +260,16 @@ model Apelido {
 model Desafio {
   id          Int       @id @default(autoincrement())
   userId      String
-  modelo      String    // "zero-encargos" | "sobra" | "teto-categoria" | "semana-sem-delivery"
-  categoria   String?   // alvo dos desafios de gasto
-  meta        Float     // gasto/encargos: máximo; sobra: mínimo
-  referencia  Float     // média dos 6 meses anteriores, no tamanho do período
+  modelo      String // "zero-encargos" | "sobra" | "teto-categoria" | "semana-sem-delivery"
+  categoria   String? // alvo dos desafios de gasto
+  meta        Float // gasto/encargos: máximo; sobra: mínimo
+  referencia  Float // média dos 6 meses anteriores, no tamanho do período
   inicio      DateTime
   fim         DateTime
   status      String    @default("ativo") // "ativo" | "cumprido" | "nao_cumprido" | "abandonado"
   resultado   Float?
-  economia    Float?    // referência − resultado (≥ 0); null na sobra
-  parcial     Boolean   @default(false)   // fechado sem todos os extratos do período
+  economia    Float? // referência − resultado (≥ 0); null na sobra
+  parcial     Boolean   @default(false) // fechado sem todos os extratos do período
   encerradoEm DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -280,10 +282,10 @@ model Desafio {
 model Importacao {
   id          Int          @id @default(autoincrement())
   userId      String
-  perfil      String       // nome do perfil usado
+  perfil      String // nome do perfil usado
   conta       String
   arquivo     String
-  saldo       Json?        // saldo da conta que ela gravou na Reserva: { reservaId, anterior: {saldo, data} | null, gravado: {saldo, data} }
+  saldo       Json? // saldo da conta que ela gravou na Reserva: { reservaId, anterior: {saldo, data} | null, gravado: {saldo, data} }
   createdAt   DateTime     @default(now())
   lancamentos Lancamento[]
 
@@ -297,7 +299,7 @@ model Acesso {
   id          Int      @id @default(autoincrement())
   donoUserId  String
   membroEmail String
-  papel       String   // "ver" | "ajudar"
+  papel       String // "ver" | "ajudar"
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -313,10 +315,10 @@ model CategoriaUsuario {
   id        Int      @id @default(autoincrement())
   userId    String
   nome      String
-  nativa    Boolean  // true = nativa oculta; false = personalizada
-  grupo     String?  // personalizada: o grupo onde aparece (define entrada ou saída)
-  destino   String?  // nativa oculta: para onde vão regras e IA (null = sem categoria)
-  fatia     String?  // personalizada de gasto: "necessidades" | "desejos" | "futuro" (lib/fatias.ts; null = a do grupo)
+  nativa    Boolean // true = nativa oculta; false = personalizada
+  grupo     String? // personalizada: o grupo onde aparece (define entrada ou saída)
+  destino   String? // nativa oculta: para onde vão regras e IA (null = sem categoria)
+  fatia     String? // personalizada de gasto: "necessidades" | "desejos" | "futuro" (lib/fatias.ts; null = a do grupo)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -331,10 +333,10 @@ model CategoriaUsuario {
 model PlanoFamilia {
   id            Int           @id @default(autoincrement())
   nome          String
-  criadoPor     String        // e-mail (minúsculo) de quem criou
+  criadoPor     String // e-mail (minúsculo) de quem criou
   dados         Json
   versao        Int           @default(0)
-  atualizadoPor String?       // e-mail de quem salvou por último
+  atualizadoPor String? // e-mail de quem salvou por último
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
   membros       MembroPlano[]
@@ -349,18 +351,35 @@ model PlanoFamilia {
 /// A renda e as contas pessoais (pagas por ele, para ele) são privadas até ele
 /// mostrar: o servidor nem as envia aos outros (lib/familia.ts, semOcultos).
 model MembroPlano {
-  id           Int          @id @default(autoincrement())
-  planoId      Int
-  email        String       // minúsculo
-  pessoa       String?
-  aceito       Boolean      @default(false)
-  convidadoPor String?
-  vistos       Json?
-  mostrarRenda    Boolean   @default(false)
-  mostrarPessoais Boolean   @default(false)
-  createdAt    DateTime     @default(now())
-  plano        PlanoFamilia @relation(fields: [planoId], references: [id], onDelete: Cascade)
+  id              Int          @id @default(autoincrement())
+  planoId         Int
+  email           String // minúsculo
+  pessoa          String?
+  aceito          Boolean      @default(false)
+  convidadoPor    String?
+  vistos          Json?
+  mostrarRenda    Boolean      @default(false)
+  mostrarPessoais Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+  plano           PlanoFamilia @relation(fields: [planoId], references: [id], onDelete: Cascade)
 
   @@unique([planoId, email])
   @@index([email])
+}
+
+/// Gasto anotado na hora, no celular (tela Anotar): valor, categoria e uma nota.
+/// Quando o lançamento chega (Open Finance ou extrato), a anotação dá a categoria
+/// a ele e fica ligada (src/lib/anotacoes.ts). Lançamento apagado: volta a esperar.
+model Anotacao {
+  id           Int         @id @default(autoincrement())
+  userId       String
+  data         DateTime // dia da compra
+  valor        Float // quanto saiu (positivo)
+  categoria    String
+  nota         String?
+  lancamentoId Int?        @unique
+  lancamento   Lancamento? @relation(fields: [lancamentoId], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now())
+
+  @@index([userId, lancamentoId])
 }

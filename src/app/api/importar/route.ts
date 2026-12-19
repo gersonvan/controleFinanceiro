@@ -19,6 +19,7 @@ import { categoriaNaFatura, type LancamentoImportado } from "@/lib/importacao/ti
 import { mapearCategoria } from "@/lib/categorias";
 import { completarComArquivo } from "@/lib/open-finance";
 import { semGenericosRepetidos } from "@/lib/importacao/genericos";
+import { aplicarAnotacoes } from "@/lib/anotacoes-dados";
 
 const importacaoSchema = z.object({
   perfilId: idSchema,
@@ -192,6 +193,8 @@ export async function POST(req: NextRequest) {
     // Pix que seguem um padrão de reembolso aprendido ("Maria → TIM") já entram divididos
     reembolsosVinculados = await aplicarPadroes(userId, criados.filter((c) => c.valor > 0).map((c) => c.id));
   }
+  // gasto anotado no celular: o lançamento que chegou fica com a categoria anotada
+  const anotados = novos.length > 0 ? await aplicarAnotacoes(userId) : 0;
 
   // Extrato de conta com saldo (C6, Bradesco, BB): atualiza a conta na Reserva
   let saldoConta: { conta: string; saldo: number; data: Date; atualizado: boolean } | null = null;
@@ -213,6 +216,7 @@ export async function POST(req: NextRequest) {
     duplicados: lancamentos.length - semRepetir.length + genericasRepetidas,
     doOpenFinance: jaVieram,          // já tinham vindo pelo Open Finance: não entraram de novo
     completados: completar.length,    // desses, os que ganharam texto ou categoria do arquivo
+    anotados,                         // ficaram com a categoria de um gasto anotado
     reembolsosVinculados,
     saldoConta,
     importacaoId,

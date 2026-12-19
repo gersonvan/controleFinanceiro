@@ -8,6 +8,7 @@
 | Fotografia do mês (pré-configuração) | Usuário | Passo 2 do onboarding ou `/planejamento` → `PUT /api/planejamento` | `src/components/planejamento/FotografiaWizard.tsx`, `src/app/api/planejamento/route.ts:71` |
 | Planejado × Realizado | Usuário | `/planejamento?aba=comparacao` → `GET /api/planejamento/realizado` | `src/app/api/planejamento/realizado/route.ts:37` |
 | Importação em lote | Usuário | `/importar` com vários arquivos → `POST /api/importar/analisar` por arquivo → `POST /api/importar` em sequência | `src/components/importacao/ImportacaoLote.tsx`, `src/app/importar/page.tsx` |
+| Anotar gasto (celular) | Usuário | `/anotar` → `POST /api/anotacoes`; casa ao sincronizar ou importar (`aplicarAnotacoes`) | `src/app/anotar/page.tsx`, `src/lib/anotacoes.ts`, `src/lib/anotacoes-dados.ts` |
 | Lançamento manual | Usuário | `/lancamentos` → **+ Novo** → `POST /api/lancamentos` | `src/components/LancamentoForm.tsx` |
 | Importação de extrato | Usuário | `POST /api/importar` (rota interna de preview + confirmação) | `src/app/importar/page.tsx` |
 | Sincronização Open Finance | Usuário ou rotina diária | Configurações → Open Finance → `POST /api/open-finance` (`acao: "sincronizar"`); `GET /api/cron/open-finance` | `src/lib/open-finance-sync.ts`, `src/lib/open-finance.ts` |

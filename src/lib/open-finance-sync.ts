@@ -14,6 +14,7 @@ import { dadosDoUsuario, escopoDoUsuario } from "./tenant";
 import { carregarMemoriaCategorizacao } from "./memoria";
 import { aplicarPadroes } from "./reembolso-dados";
 import { atualizarSaldoConta } from "./reserva-dados";
+import { aplicarAnotacoes } from "./anotacoes-dados";
 import { ErroPluggy, type ClientePluggy } from "./pluggy";
 import { pluggyDoUsuario } from "./open-finance-dados";
 import {
@@ -28,6 +29,7 @@ export interface ResultadoSincronizacao {
   repetidos: number;
   atualizados: number;   // já estavam no Prumo e mudaram (pendente que confirmou, texto, categoria vazia)
   removidos: number;     // compras pendentes que o banco cancelou
+  anotados: number;      // novos que ficaram com a categoria de um gasto anotado no celular
   porConta: { conta: string; novos: number }[];
   erro: string | null;
 }
@@ -73,7 +75,7 @@ export async function atualizarConexao(userId: string, conexaoId: number, pluggy
 }
 
 export async function sincronizarConexao(userId: string, conexaoId: number, hoje = new Date(), cliente?: ClientePluggy): Promise<ResultadoSincronizacao> {
-  const vazio = { conexaoId, instituicao: "", novos: 0, repetidos: 0, atualizados: 0, removidos: 0, porConta: [] as { conta: string; novos: number }[] };
+  const vazio = { conexaoId, instituicao: "", novos: 0, repetidos: 0, atualizados: 0, removidos: 0, anotados: 0, porConta: [] as { conta: string; novos: number }[] };
   let instituicao = "";
   try {
     const pluggy = cliente ?? await pluggyDoUsuario(userId);
@@ -182,7 +184,9 @@ export async function sincronizarConexao(userId: string, conexaoId: number, hoje
     }
 
     await prisma.conexaoBancaria.update({ where: { id: conexao.id }, data: { sincronizadaEm: hoje } });
-    return { conexaoId, instituicao, novos: novosTotal, repetidos, atualizados, removidos, porConta, erro: null };
+    // gasto anotado no celular: o lançamento que chegou fica com a categoria anotada
+    const anotados = novosTotal > 0 ? await aplicarAnotacoes(userId) : 0;
+    return { conexaoId, instituicao, novos: novosTotal, repetidos, atualizados, removidos, anotados, porConta, erro: null };
   } catch (e) {
     const erro = e instanceof ErroPluggy ? e.message : "Erro inesperado ao sincronizar.";
     if (!(e instanceof ErroPluggy)) console.error("Erro ao sincronizar Open Finance", e);

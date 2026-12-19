@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import Nav from "@/components/Nav";
 import { auth } from "@/auth";
@@ -10,7 +10,10 @@ import { linhasDoUsuario } from "@/lib/categorias-usuario";
 export const metadata: Metadata = {
   title: "Prumo",
   description: "Sistema de controle financeiro pessoal",
+  icons: { icon: "/favicon.ico", apple: "/icones/prumo-192.png" },
 };
+
+export const viewport: Viewport = { themeColor: "#ffffff" };
 
 export default async function RootLayout({
   children,

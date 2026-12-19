@@ -70,8 +70,13 @@ test("cadastra a própria Pluggy, conecta, sincroniza sem repetir e desconecta",
   await cartao.getByRole("button", { name: "Confirmar" }).click();
   await expect(page.locator("[data-pendentes]")).toHaveCount(0);
 
+  // gasto anotado no celular antes de o banco mandar: chega na categoria anotada
+  const cincoDiasAtras = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+  expect((await page.request.post("/api/anotacoes", { data: { valor: 17.49, categoria: "Lazer e Entretenimento", data: cincoDiasAtras } })).status()).toBe(201);
+
   await page.getByRole("button", { name: "Sincronizar tudo agora" }).click();
   await expect(page.getByRole("status")).toContainText("7 lançamento(s) novo(s)");
+  await expect(page.getByRole("status")).toContainText("1 com a categoria que você anotou");
   // pendente da conta corrente e antiga não entram; a do cartão (fatura aberta) entra;
   // parcela e texto no formato do extrato; cartão na conta de crédito
   const primeiros = await doOpenFinance(page.request);

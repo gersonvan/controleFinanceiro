@@ -9,7 +9,7 @@ import { SeletorEspaco } from "@/components/Espaco";
 import type { OpcaoEspaco } from "@/lib/espaco";
 import {
   Brain, Camera, ChevronRight, FileDown, FileUp, Grid3x3, Handshake, Landmark, LayoutDashboard,
-  Link2, ListChecks, LogOut, Menu, PiggyBank, PlugZap, ReceiptText, Settings, Share2, Tags, Target, TrendingUp, Wallet, Wrench, X,
+  Link2, ListChecks, LogOut, Menu, PiggyBank, PlugZap, Plus, ReceiptText, SquarePen, Settings, Share2, Tags, Target, TrendingUp, Wallet, Wrench, X,
   type LucideIcon,
 } from "lucide-react";
 
@@ -20,6 +20,7 @@ type EntradaMenu = ItemMenu | GrupoMenu;
 // Uso real: acompanhar → planejar → lançamentos (importar, revisar) → ferramentas → ajustes
 const menu: EntradaMenu[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/anotar", label: "Anotar gasto", icon: SquarePen },
   { href: "/planejamento", label: "Planejamento", icon: Camera },
   { href: "/lancamentos", label: "Lançamentos", icon: ReceiptText, filhos: [
     { href: "/importar", label: "Importar extratos", icon: FileUp }, // o título da página
@@ -144,6 +145,13 @@ export default function Nav({ user, espacos = [], atual = "" }: { user?: Session
       <header className="md:hidden fixed top-0 left-0 right-0 z-20 bg-white text-slate-800 border-b border-slate-200">
         <div className="flex items-center justify-between px-4 h-14">
           <Link href="/" className="flex items-center gap-2 font-bold" onClick={() => setAberto(false)}><Wallet size={20} aria-hidden className="text-blue-600" />Prumo</Link>
+          <div className="flex items-center gap-1">
+          {pathname !== "/anotar" && (
+            <Link href="/anotar" onClick={() => setAberto(false)} aria-label="Anotar gasto"
+              className="h-10 px-3 flex items-center gap-1 rounded-lg bg-blue-600 text-white text-sm font-medium">
+              <Plus size={18} aria-hidden />Anotar
+            </Link>
+          )}
           <button
             onClick={() => setAberto((v) => !v)}
             aria-label={aberto ? "Fechar menu" : "Abrir menu"}
@@ -152,6 +160,7 @@ export default function Nav({ user, espacos = [], atual = "" }: { user?: Session
           >
             {aberto ? <X size={22} aria-hidden /> : <Menu size={22} aria-hidden />}
           </button>
+          </div>
         </div>
         {aberto && (
           <div className="border-t border-slate-200 max-h-[calc(100vh-3.5rem)] overflow-y-auto">

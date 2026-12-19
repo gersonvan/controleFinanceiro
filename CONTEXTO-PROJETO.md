@@ -149,6 +149,15 @@ Perfis nativos são criados automaticamente por usuário no primeiro GET `/api/p
 - **O que o Open Finance não traz**: a loja da compra no débito do C6 (o CSV do extrato completa). O saldo do cartão não é usado.
 - Testes: `src/lib/open-finance.test.ts`, `src/lib/importacao/genericos.test.ts`, `e2e/open-finance.spec.ts` (Pluggy falsa com compra pendente que fecha e outra cancelada, Pix do Bradesco, "DEBITO DE CARTAO" completado por CSV, "PIX ENVIADO" já gravado).
 
+**App instalável e Anotar gasto (19/12)**: o Prumo instala no celular como app (Chrome no Android: "Instalar app"), sem loja.
+- **App instalável**: `src/app/manifest.ts` (nome, `display: standalone`, ícones em `public/icones/` — a carteira azul do menu, gerada em PNG 192/512 e maskable —, atalho "Anotar gasto" ao segurar o ícone). Manifesto e ícones ficam fora do login no `src/proxy.ts` (o navegador os busca sem a sessão). Sem service worker por enquanto: o Chrome não exige para instalar; entra com as notificações.
+- **Anotar gasto** (`/anotar`; no celular, botão "+ Anotar" no cabeçalho; no menu logo abaixo do Dashboard): valor, Hoje/Ontem, categoria (atalhos = as de gasto mais usadas em 90 dias, sem as do sistema; ou a lista completa) e nota opcional. Para o Pix a uma pessoa não cair em "Transferência para Terceiros" quando chegar do banco.
+- **Como casa** (`casarAnotacoes`, `src/lib/anotacoes.ts`, puro): lançamento de saída com o mesmo valor, de 1 dia antes a 4 depois da data anotada, o mais perto. Só se a categoria dele não foi escolha do usuário: vazia, o coringa do Pix, ou dada na chegada depois da anotação (Memória/regras). Nunca pagamento de fatura, transferência entre contas ou aporte. Cada lançamento casa uma vez; as anotações mais antigas escolhem primeiro. A Memória não aprende com a anotação (Pix para pessoa não vira regra).
+- **Quando casa** (`aplicarAnotacoes`, `src/lib/anotacoes-dados.ts`): ao anotar (o lançamento pode já ter chegado), depois de cada sincronização do Open Finance com novos e de cada importação de arquivo com novos. Procura só anotações dos últimos 60 dias.
+- Tabela `Anotacao` (`data`, `valor` positivo, `categoria`, `nota`, `lancamentoId` único com `onDelete: SetNull` — desfazer a importação devolve a anotação para "esperando"); migração `20261219120000_anotacao`. API `/api/anotacoes` (GET pendentes com `atrasada` após 7 dias, encontradas e atalhos; POST valida categoria de gasto e data nos últimos 60 dias; DELETE apaga só a anotação, a categoria dada fica). Na tela: "Esperando o banco" (atrasada sugere lançar à mão — foi em dinheiro?) e "Já chegaram do banco". Sincronização: "N com a categoria que você anotou"; importação devolve `anotados`.
+- Testes: `src/lib/anotacoes.test.ts`, `e2e/anotar.spec.ts` (manifesto e ícones sem login; anotar no celular, chegar pelo extrato, ligar na hora; isolamento) e `e2e/open-finance.spec.ts` (anotação antes da sincronização).
+- Próximos passos combinados: notificação "o que foi isso?" na manhã seguinte para os Pix sem categoria (precisa de service worker e Web Push).
+
 ## 6. Categorização (POST /api/categorizar e também na importação)
 
 Ordem em `categorizarComOrigem()` (`src/lib/categorias.ts`), com Memória + histórico carregados por `carregarMemoriaCategorizacao()` (`src/lib/memoria.ts`):
@@ -187,6 +196,7 @@ Ordem em `categorizarComOrigem()` (`src/lib/categorias.ts`), com Memória + hist
 | `/api/reembolsos/candidatos` | GET (entradaId, busca) | `{gastos, sugerido}`: gastos para vincular (perto da data do Pix, ou pela descrição) e o que o padrão aprendido sugere |
 | `/api/reembolsos/parecidos` | GET (entradaId) | Outros Pix do mesmo pagador ainda sem divisão e o gasto sugerido para cada um (não grava) |
 | `/api/reembolsos/aplicar` | POST `{entradaIds}` | Divide pelos padrões os Pix confirmados; os pares são recalculados no servidor |
+| `/api/anotacoes` | GET, POST, DELETE | Gasto anotado na hora (tela Anotar): GET `{pendentes (com atrasada), encontradas (com o lançamento), sugestoes}`; POST `{valor, categoria (de gasto), nota?, data AAAA-MM-DD}` liga na hora se o lançamento já chegou (`lancamento` na resposta); DELETE `?id=` |
 | `/api/reservas` | GET, POST, PATCH, DELETE | Reservas com saldo estimado e movimentos desde o saldo informado; totais disponível/bloqueado |
 | `/api/planejamento/historico` | GET | Por categoria, nos 12 meses fechados: grupo provável, mediana/média dos 6 últimos, total anual e maiores estabelecimentos — sugestões da Fotografia |
 | `/api/open-finance` | GET, POST, PATCH, DELETE | Só o dono das finanças (papel "dono"). GET: `ativado`, `credencial` (sem o secret), conexões, contas conectadas com sugestão de destino e data. POST `acao`: `credencial` (`clientId`, `clientSecret`; conferida na Pluggy, 400 se recusada), `removerCredencial`, `token` (409 sem a própria Pluggy) (connect token do widget, `conexaoId` para reconectar), `conectar` (`itemId`; 403 se o item não foi criado para a pessoa), `sincronizar` (`conexaoId?`; devolve por conexão `novos`, `repetidos`, `atualizados`, `removidos`, `erro`). PATCH `{id, conta?, desde?, ignorar?}` (conta nova só a sugerida). DELETE `?conexao=` apaga o item na Pluggy e a conexão; lançamentos ficam |
@@ -199,7 +209,7 @@ Ordem em `categorizarComOrigem()` (`src/lib/categorias.ts`), com Memória + hist
 
 Layout raiz (`src/app/layout.tsx`, Server Component): sem sessão ou onboarding incompleto → body sem Nav; caso contrário SessionProvider + Nav (9 links). Dados carregados client-side via fetch às APIs; sem Server Actions; sem estado global.
 
-**Menu** (`src/components/Nav.tsx`, reorganizado em 12/10): Dashboard · Planejamento · Lançamentos (└ Importar extratos, Revisar categorias) · Ferramentas (Desafios, Matriz, Previsão, Reserva, Empréstimos) · Configurações (Contas, Categorias, Importação, Open Finance, Memória Local, Mesmo pagamento, Compartilhar). Grupos abrem/fecham; o da página atual vem aberto.
+**Menu** (`src/components/Nav.tsx`, reorganizado em 12/10; "Anotar gasto" e o botão "+ Anotar" no cabeçalho do celular em 19/12): Dashboard · Anotar gasto · Planejamento · Lançamentos (└ Importar extratos, Revisar categorias) · Ferramentas (Desafios, Matriz, Previsão, Reserva, Empréstimos) · Configurações (Contas, Categorias, Importação, Open Finance, Memória Local, Mesmo pagamento, Compartilhar). Grupos abrem/fecham; o da página atual vem aberto.
 
 ## 9. Variáveis de ambiente
 
@@ -236,6 +246,7 @@ Migrações: `npx prisma migrate dev` (dev) / `npx prisma migrate deploy` (prod)
 - ✅ Fase 1 dos painéis (26/09): tipo de conta (corrente/cartão) em Configurações, cartões do dashboard Como você pagou / Ritmo do mês / Custo de dívida e páginas `/financas/meios` e `/financas/divida`. Protótipo de referência: artifact "FinanceiroWeb — Fase 1". Próximas fases das ideias de gráficos (categoria × média/previsão etc.) ainda não priorizadas
 - ✅ Revisão de segurança (20/09): upgrade Next 16.3.5 / next-auth beta.32 / Prisma 7.10 (CVEs críticos), validação zod em todas as APIs, cabeçalhos de segurança + CSP, sessão de 7 dias com allowlist por requisição, migração `middleware.ts` → `src/proxy.ts`, chave Gemini no header e teto de 50 chamadas/requisição, unique em perfis nativos
 - ✅ Open Finance junto com o extrato (15 a 19/12): compras pendentes do cartão, texto no formato do extrato, conciliação por fatura, extrato em arquivo completando o que veio pelo Open Finance e linha sem nome já gravada reconhecida como duplicada (seção 5)
+- ✅ App instalável no celular e Anotar gasto (19/12): a anotação dá a categoria ao Pix/compra quando ele chega do banco (seção 5)
 
 ## 11. Backlog / próximos passos e dívidas conhecidas
 
