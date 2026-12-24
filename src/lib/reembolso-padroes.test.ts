@@ -56,6 +56,27 @@ describe("padrões de reembolso", () => {
     expect(sugerirGasto({ ...pix, descricao: "Pix recebido de OUTRA PESSOA" }, padroes, gastos)).toBeNull();
   });
 
+  it("não sugere conta que o mesmo pagador já reembolsou", () => {
+    // a Janaina já pagou a parte dela da TIM de setembro; a de outubro foi por QR code (sem "TIM")
+    const setembro = { ...tim(2, "2026-09-08", 152.5), pagadores: ["margaret m vieira", "janaina maria m vieira"] };
+    const qrCode = { id: 3, descricao: "PIX QR CODE ESTATICO", data: d("2026-10-05"), valor: -334.99, valorReembolsado: 0 };
+    const pixOutubro = { descricao: "Pix recebido de JANAINA MARIA M VIEIRA", valor: 76.25, data: d("2026-10-13") };
+    expect(sugerirGasto(pixOutubro, padroes, [setembro, qrCode])).toBeNull();
+    // outra pessoa ainda pode ser sugerida para a mesma conta
+    expect(sugerirGasto({ ...pixOutubro, descricao: "Pix recebido de MARGARET M VIEIRA" }, padroes,
+      [{ ...setembro, pagadores: ["janaina maria m vieira"] }])?.id).toBe(2);
+    // uma TIM ainda não paga por ela, dentro da janela, é a que vale
+    expect(sugerirGasto(pixOutubro, padroes, [setembro, tim(4, "2026-10-27")])?.id).toBe(4);
+  });
+
+  it("dois Pix da mesma pessoa no lote não caem na mesma conta", () => {
+    const pares = sugerirVarios([
+      { id: 10, descricao: "Pix recebido de JANAINA MARIA M VIEIRA", valor: 76.25, data: d("2026-09-13") },
+      { id: 11, descricao: "Pix recebido de JANAINA MARIA M VIEIRA", valor: 76.25, data: d("2026-10-13") },
+    ], padroes, [tim(2, "2026-09-08")]);
+    expect(pares).toEqual([{ entradaId: 10, saidaId: 2 }]);
+  });
+
   it("vários Pix do mesmo mês dividem a mesma conta sem estourar o saldo", () => {
     const gastos = [{ ...tim(2, "2026-09-08"), valor: -150 }];
     const pares = sugerirVarios([

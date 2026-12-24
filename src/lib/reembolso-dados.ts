@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { escopoDoUsuario } from "./tenant";
 import { CATEGORIA_REEMBOLSO, distribuirReembolso } from "./reembolso";
-import { aprenderPadroes, JANELA, sugerirVarios, type PadraoReembolso } from "./reembolso-padroes";
+import { aprenderPadroes, chaveContraparte, JANELA, sugerirVarios, type PadraoReembolso } from "./reembolso-padroes";
 
 type Tx = Prisma.TransactionClient;
 
@@ -143,9 +143,15 @@ export async function sugestoesPara(
       valor: { lt: 0 },
       data: { gte: new Date(Math.min(...tempos) - JANELA.antes), lte: new Date(Math.max(...tempos) + JANELA.depois) },
     }),
-    select: { id: true, descricao: true, data: true, valor: true, valorReembolsado: true },
+    select: {
+      id: true, descricao: true, data: true, valor: true, valorReembolsado: true,
+      reembolsosRecebidos: { select: { entrada: { select: { descricao: true } } } },
+    },
   });
-  return sugerirVarios(pixes, aprendidos, gastos);
+  return sugerirVarios(pixes, aprendidos, gastos.map(({ reembolsosRecebidos, ...g }) => ({
+    ...g,
+    pagadores: reembolsosRecebidos.map((r) => chaveContraparte(r.entrada.descricao)),
+  })));
 }
 
 /** Liga pelos padrões os Pix informados que ainda não reembolsam nada. Devolve quantos ligou. */

@@ -77,6 +77,8 @@ export interface GastoCandidato {
   data: Date;
   valor: number;            // negativo
   valorReembolsado: number;
+  /** chaveContraparte de quem já devolveu parte deste gasto (Pix já ligados) */
+  pagadores?: string[];
 }
 
 const DIA = 86_400_000;
@@ -85,21 +87,25 @@ export const JANELA = { antes: 45 * DIA, depois: 15 * DIA };
 
 /**
  * Gasto para um Pix, se algum padrão se aplica: mesmo pagador, valor compatível,
- * gasto do tipo aprendido dentro da janela, com saldo a reembolsar; o de data
- * mais próxima.
+ * gasto do tipo aprendido dentro da janela, com saldo a reembolsar e que esse
+ * pagador ainda não reembolsou; o de data mais próxima. Ex.: a Janaina já pagou
+ * a parte dela da TIM de setembro → o Pix de outubro dela não vai para setembro
+ * (a TIM de outubro paga por QR code não traz "TIM" no texto: sem sugestão).
  */
 export function sugerirGasto(
   pix: { descricao: string; valor: number; data: Date },
   padroes: Map<string, PadraoReembolso>,
   gastos: GastoCandidato[],
 ): GastoCandidato | null {
-  const padrao = padroes.get(chaveContraparte(pix.descricao));
+  const pagador = chaveContraparte(pix.descricao);
+  const padrao = padroes.get(pagador);
   if (!padrao || !valorCompativel(pix.valor, padrao.valorTipico)) return null;
   const t = pix.data.getTime();
   const cabem = gastos.filter((g) =>
     chaveContraparte(g.descricao) === padrao.chaveGasto &&
     g.data.getTime() >= t - JANELA.antes && g.data.getTime() <= t + JANELA.depois &&
-    -g.valor - g.valorReembolsado >= 0.01,
+    -g.valor - g.valorReembolsado >= 0.01 &&
+    !g.pagadores?.includes(pagador),
   );
   cabem.sort((a, b) => Math.abs(a.data.getTime() - t) - Math.abs(b.data.getTime() - t));
   return cabem[0] ?? null;
@@ -115,13 +121,15 @@ export function sugerirVarios(
   gastos: GastoCandidato[],
 ): { entradaId: number; saidaId: number }[] {
   const saldo = new Map(gastos.map((g) => [g.id, g.valorReembolsado]));
-  const atuais = () => gastos.map((g) => ({ ...g, valorReembolsado: saldo.get(g.id)! }));
+  const pagadores = new Map(gastos.map((g) => [g.id, g.pagadores ?? []]));
+  const atuais = () => gastos.map((g) => ({ ...g, valorReembolsado: saldo.get(g.id)!, pagadores: pagadores.get(g.id)! }));
   const pares: { entradaId: number; saidaId: number }[] = [];
   for (const pix of [...pixes].sort((a, b) => a.data.getTime() - b.data.getTime())) {
     const g = sugerirGasto(pix, padroes, atuais());
     if (!g) continue;
     pares.push({ entradaId: pix.id, saidaId: g.id });
     saldo.set(g.id, Math.min(saldo.get(g.id)! + pix.valor, -g.valor));
+    pagadores.set(g.id, [...pagadores.get(g.id)!, chaveContraparte(pix.descricao)]);
   }
   return pares;
 }
