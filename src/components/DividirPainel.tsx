@@ -41,9 +41,11 @@ function Painel({ pix, onFechar, onSalvo }: Props & { pix: PixParaDividir }) {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [sugeridoId, setSugeridoId] = useState<number | null>(null);
+  // o que veio marcado ao abrir (sugestão do padrão ou vínculos atuais) fica no
+  // topo da lista, para ver e desmarcar sem procurar pela data
+  const [fixados, setFixados] = useState<Gasto[]>([]);
   // depois de salvar: Pix parecidos do mesmo pagador que o padrão sabe ligar
   const [parecidos, setParecidos] = useState<{ mensagem: string; lista: Parecido[] } | null>(null);
-  const candidatos = resultado?.lista ?? [];
   const carregando = resultado?.termo !== termo;
 
   // vínculos atuais do Pix (reabrir para editar); sem vínculo, o gasto que o
@@ -57,6 +59,7 @@ function Painel({ pix, onFechar, onSalvo }: Props & { pix: PixParaDividir }) {
       if (!ativo) return;
       const iniciais = vinculos.length ? vinculos : sugerido ? [sugerido] : [];
       setSelecionados(new Map(iniciais.map((g) => [g.id, g])));
+      setFixados(iniciais);
       setParteAtual(new Map(vinculos.map((g) => [g.id, g.parte ?? 0])));
       setJaVinculado(vinculos.length > 0);
       if (!vinculos.length && sugerido) setSugeridoId(sugerido.id);
@@ -129,6 +132,13 @@ function Painel({ pix, onFechar, onSalvo }: Props & { pix: PixParaDividir }) {
     onSalvo(`${parecidos.mensagem} ${vinculados} Pix parecido${vinculados === 1 ? "" : "s"} também dividido${vinculados === 1 ? "" : "s"}.`);
   };
 
+  const lista = useMemo(() => {
+    const encontrados = resultado?.lista ?? [];
+    if (termo) return encontrados;
+    const ids = new Set(fixados.map((g) => g.id));
+    return [...fixados, ...encontrados.filter((g) => !ids.has(g.id))];
+  }, [termo, resultado, fixados]);
+
   const parteDe = (id: number) => previa?.partes.find((p) => p.saidaId === id)?.valor ?? 0;
 
   return (
@@ -182,7 +192,8 @@ function Painel({ pix, onFechar, onSalvo }: Props & { pix: PixParaDividir }) {
         ) : (
           <>
         {selecionados.size > 0 && (
-          <div className="px-5 py-3 border-b border-slate-100 space-y-1.5">
+          <div className="px-5 py-3 border-b border-slate-100 space-y-1.5" data-dividir="selecionados">
+            <p className="text-xs font-medium text-slate-500">Vai abater:</p>
             {[...selecionados.values()].map((g) => (
               <div key={g.id} className="flex items-center justify-between gap-2 text-sm">
                 <span className="truncate text-slate-700" title={g.descricao}>
@@ -219,9 +230,9 @@ function Painel({ pix, onFechar, onSalvo }: Props & { pix: PixParaDividir }) {
         <ul className="flex-1 overflow-y-auto px-2 py-2">
           {carregando ? (
             <li className="flex justify-center py-8"><span className="spinner" /></li>
-          ) : candidatos.length === 0 ? (
+          ) : lista.length === 0 ? (
             <li className="text-center text-sm text-slate-400 py-8">Nenhum gasto encontrado.</li>
-          ) : candidatos.map((g) => {
+          ) : lista.map((g) => {
             const marcado = selecionados.has(g.id);
             const outros = Math.max(g.valorReembolsado - (parteAtual.get(g.id) ?? 0), 0);
             return (
@@ -230,6 +241,7 @@ function Painel({ pix, onFechar, onSalvo }: Props & { pix: PixParaDividir }) {
                   <input type="checkbox" checked={marcado} onChange={() => alternar(g)} className="mt-1" />
                   <span className="flex-1 min-w-0">
                     <span className="block text-sm text-slate-800 truncate" title={g.descricao}>{g.descricao}</span>
+                    {g.id === sugeridoId && <span className="block text-xs font-medium text-blue-600">Sugerido pelo seu padrão</span>}
                     <span className="block text-xs text-slate-400">
                       {fmtData(g.data)} · {g.conta}{g.categoria ? ` · ${g.categoria}` : ""}
                       {outros > 0 && <span className="text-emerald-600"> · já reembolsado {fmt(outros)}</span>}
