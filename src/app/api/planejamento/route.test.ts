@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   createMany: vi.fn(),
   upsert: vi.fn(),
   transaction: vi.fn(),
+  versoesFindMany: vi.fn(),
+  versaoCreate: vi.fn(),
+  versoesDeleteMany: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({ getSessionUserId: mocks.getSessionUserId }));
@@ -20,6 +23,13 @@ vi.mock("@/lib/db", () => ({
     $transaction: mocks.transaction,
   },
 }));
+
+// o que a transação recebe: o mesmo banco falso
+const tx = {
+  userProfile: { findUnique: mocks.findUnique, upsert: mocks.upsert },
+  planejamentoItem: { findMany: mocks.findMany, deleteMany: mocks.deleteMany, createMany: mocks.createMany },
+  fotografiaVersao: { findMany: mocks.versoesFindMany, create: mocks.versaoCreate, deleteMany: mocks.versoesDeleteMany },
+};
 
 import { GET, PUT } from "./route";
 
@@ -38,11 +48,8 @@ describe("API de planejamento", () => {
     mocks.getSessionUserId.mockResolvedValue("ana@example.com");
     mocks.findUnique.mockResolvedValue({ margemPercentual: 20, fotografiaConcluidaEm: null });
     mocks.findMany.mockResolvedValue([]);
-    mocks.transaction.mockResolvedValue([]);
-    // Os args de createMany/deleteMany são montados antes da transação; basta capturá-los.
-    mocks.deleteMany.mockReturnValue("del");
-    mocks.createMany.mockReturnValue("create");
-    mocks.upsert.mockReturnValue("upsert");
+    mocks.transaction.mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
+    mocks.versoesFindMany.mockResolvedValue([]);
   });
 
   it("exige sessão", async () => {
@@ -78,12 +85,40 @@ describe("API de planejamento", () => {
     expect(upsertArgs.where).toEqual({ userId: "ana@example.com" });
     expect(upsertArgs.update.margemPercentual).toBe(15);
     expect(upsertArgs.update.fotografiaConcluidaEm).toBeInstanceOf(Date);
-    expect(mocks.transaction).toHaveBeenCalledWith(["del", "create", "upsert"]);
+    // primeira Fotografia: nada a guardar; ela vale a partir deste mês
+    expect(mocks.versaoCreate).not.toHaveBeenCalled();
+    expect(upsertArgs.update.fotografiaInicio).toBeInstanceOf(Date);
+    expect(upsertArgs.update.fotografiaInicio.getUTCDate()).toBe(1);
   });
 
   it("não marca conclusão quando concluir é false", async () => {
     await PUT(put({ itens: [fixo], margemPercentual: 20 }));
-    expect(mocks.upsert.mock.calls[0][0].update).toEqual({ margemPercentual: 20 });
+    const { update } = mocks.upsert.mock.calls[0][0];
+    expect(update.margemPercentual).toBe(20);
+    expect(update.fotografiaConcluidaEm).toBeUndefined();
+  });
+
+  it("mudar a Fotografia guarda a anterior para os meses de antes", async () => {
+    const salvoEm = new Date(2026, 8, 20); // setembro
+    mocks.findMany.mockResolvedValue([{ ...fixo, id: 1, userId: "ana@example.com", ordem: 0, parcelaAtual: null, parcelaTotal: null, createdAt: salvoEm }]);
+    await PUT(put({ itens: [{ ...fixo, valor: 350 }], margemPercentual: 20, aPartirDe: "proximo" }));
+
+    const { data } = mocks.versaoCreate.mock.calls[0][0];
+    expect(data).toMatchObject({ userId: "ana@example.com", inicio: null, margemPercentual: 20 });
+    expect(data.referencia).toEqual(new Date(Date.UTC(2026, 8, 1)));
+    expect(data.itens).toEqual([{ ...fixo, parcelaAtual: null, parcelaTotal: null }]);
+    expect(mocks.createMany.mock.calls[0][0].data[0].valor).toBe(350);
+    // "a partir do próximo mês"
+    const hoje = new Date();
+    expect(mocks.upsert.mock.calls[0][0].update.fotografiaInicio).toEqual(new Date(Date.UTC(hoje.getFullYear(), hoje.getMonth() + 1, 1)));
+  });
+
+  it("salvar sem mudar nada não cria versão nem mexe nos itens", async () => {
+    mocks.findMany.mockResolvedValue([{ ...fixo, id: 1, userId: "ana@example.com", ordem: 0, parcelaAtual: null, parcelaTotal: null, createdAt: new Date() }]);
+    await PUT(put({ itens: [fixo], margemPercentual: 20, concluir: true }));
+    expect(mocks.versaoCreate).not.toHaveBeenCalled();
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.upsert.mock.calls[0][0].update.fotografiaInicio).toBeUndefined();
   });
 
   it("rejeita categoria fora da lista, parcela inconsistente e periodicidade incoerente", async () => {

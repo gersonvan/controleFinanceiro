@@ -75,6 +75,12 @@ export default function PlanejadoRealizado({ onIrParaFotografia }: { onIrParaFot
             </div>
           )}
 
+          {!dados.fotografiaAtual && (
+            <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2" data-fotografia="anterior">
+              {MESES[mes - 1]}/{ano} compara com a Fotografia que valia na época. Sua Fotografia mudou depois disso.
+            </p>
+          )}
+
           <Cartoes dados={dados} />
 
           <div className="card p-0 overflow-hidden">

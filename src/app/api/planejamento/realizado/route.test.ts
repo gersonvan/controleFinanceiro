@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   itensFindMany: vi.fn(),
   lancFindMany: vi.fn(),
+  versoesFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({ getSessionUserId: mocks.getSessionUserId }));
@@ -14,6 +15,7 @@ vi.mock("@/lib/db", () => ({
     userProfile: { findUnique: mocks.findUnique },
     planejamentoItem: { findMany: mocks.itensFindMany },
     lancamento: { findMany: mocks.lancFindMany },
+    fotografiaVersao: { findMany: mocks.versoesFindMany },
   },
 }));
 
@@ -25,7 +27,8 @@ describe("Planejado × Realizado", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getSessionUserId.mockResolvedValue("ana@example.com");
-    mocks.findUnique.mockResolvedValue({ margemPercentual: 10 });
+    mocks.findUnique.mockResolvedValue({ margemPercentual: 10, fotografiaInicio: null });
+    mocks.versoesFindMany.mockResolvedValue([]);
     mocks.itensFindMany.mockResolvedValue([
       { grupo: "entrada", descricao: "Salário", categoria: "Salário", valor: 4000, periodicidade: "mensal" },
       { grupo: "fixo", descricao: "Energia", categoria: "Contas de Consumo", valor: 300, periodicidade: "mensal" },
@@ -48,7 +51,8 @@ describe("Planejado × Realizado", () => {
 
     mocks.getSessionUserId.mockResolvedValue("ana@example.com");
     await get("?ano=2026&mes=9");
-    expect(mocks.itensFindMany).toHaveBeenCalledWith({ where: { userId: "ana@example.com" } });
+    expect(mocks.itensFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "ana@example.com" } }));
+    expect(mocks.versoesFindMany).toHaveBeenCalledWith({ where: { userId: "ana@example.com" } });
     expect(mocks.lancFindMany.mock.calls[0][0].where.userId).toBe("ana@example.com");
   });
 
@@ -65,6 +69,31 @@ describe("Planejado × Realizado", () => {
     expect(farmacia.grupos.sort()).toEqual(["fixo", "variavel"]);
 
     expect(json.naoPlanejado).toEqual([{ categoria: "Restaurantes e Lanches", grupos: [], planejado: 0, realizado: 90 }]);
+  });
+
+  it("mês antes da mudança compara com a Fotografia que valia na época", async () => {
+    // a atual vale desde novembro/2026; antes dela o Mercado era 1.500 e a margem 20%
+    mocks.findUnique.mockResolvedValue({ margemPercentual: 10, fotografiaInicio: new Date(Date.UTC(2026, 10, 1)) });
+    mocks.versoesFindMany.mockResolvedValue([{
+      inicio: null, referencia: new Date(Date.UTC(2026, 5, 1)), margemPercentual: 20,
+      itens: [
+        { grupo: "entrada", descricao: "Salário", categoria: "Salário", valor: 3000, periodicidade: "mensal" },
+        { grupo: "variavel", descricao: "Mercado", categoria: "Supermercado e Mercearia", valor: 1500, periodicidade: "mensal" },
+        { grupo: "parcela", descricao: "Sofá", categoria: "Casa: Manutenção e Móveis", valor: 200, periodicidade: "mensal", parcelaAtual: 1, parcelaTotal: 4 },
+      ],
+    }]);
+    const outubro = await (await get("?ano=2026&mes=10")).json();
+    expect(outubro.fotografiaAtual).toBe(false);
+    expect(outubro.entradas.planejado).toBe(3000);
+    expect(outubro.margem).toBe(600);
+    // parcela salva em junho como 1/4: em outubro já tinha acabado
+    expect(outubro.linhas.map((l: { categoria: string }) => l.categoria)).toEqual(["Supermercado e Mercearia"]);
+    const setembro = await (await get("?ano=2026&mes=9")).json();
+    expect(setembro.linhas.find((l: { categoria: string }) => l.categoria === "Casa: Manutenção e Móveis")?.planejado).toBe(200);
+
+    const novembro = await (await get("?ano=2026&mes=11")).json();
+    expect(novembro.fotografiaAtual).toBe(true);
+    expect(novembro.entradas.planejado).toBe(4000);
   });
 
   it("rejeita mês inválido", async () => {

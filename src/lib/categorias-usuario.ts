@@ -9,6 +9,7 @@ import { escopoDoUsuario } from "./tenant";
 import { erro400 } from "./validacao";
 import { categoriaLivre, montarCatalogo, type Catalogo } from "./catalogo-categorias";
 import type { Grupo as GrupoFotografia } from "./planejamento";
+import { trocarCategoriaNasVersoes } from "./fotografia-dados";
 
 export async function linhasDoUsuario(userId: string) {
   return prisma.categoriaUsuario.findMany({
@@ -54,6 +55,7 @@ export async function migrarCategoria(
     : await tx.memoriaIA.deleteMany({ where: escopoDoUsuario(userId, { categoriaCorreta: de }) });
 
   const itens = await tx.planejamentoItem.findMany({ where: escopoDoUsuario(userId, { categoria: de }), select: { id: true, grupo: true } });
+  await trocarCategoriaNasVersoes(tx, userId, de, (i) => para ?? categoriaLivre(depois, i.grupo as GrupoFotografia));
   for (const item of itens) {
     await tx.planejamentoItem.updateMany({
       where: escopoDoUsuario(userId, { id: item.id }),

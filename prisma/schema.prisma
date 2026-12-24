@@ -56,6 +56,9 @@ model UserProfile {
   // Fotografia do mês
   margemPercentual      Float     @default(20) // reserva sobre as entradas
   fotografiaConcluidaEm DateTime? // null = dashboard lembra de fazer
+  /// Mês (dia 1, UTC) a partir do qual a Fotografia atual vale; null = desde sempre.
+  /// Os meses antes dele usam as versões guardadas em FotografiaVersao.
+  fotografiaInicio      DateTime?
 
   // Previsão: categorias que o usuário marcou como encerradas (valem zero)
   previsaoEncerradas String[] @default([])
@@ -77,6 +80,21 @@ model PlanejamentoItem {
   updatedAt     DateTime @updatedAt
 
   @@index([userId, grupo])
+}
+
+/// Fotografia que valia antes de uma mudança: o Planejado × Realizado dos meses
+/// a partir de `inicio` (até a versão seguinte) compara com ela. Gravada por
+/// src/lib/fotografia-dados.ts ao salvar uma Fotografia com outro conteúdo.
+model FotografiaVersao {
+  id               Int      @id @default(autoincrement())
+  userId           String
+  inicio           DateTime? // mês (dia 1, UTC) em que começou a valer; null = desde sempre
+  referencia       DateTime // mês em que os itens foram salvos: a parcela "atual" é a deste mês
+  margemPercentual Float
+  itens            Json // ItemPlanejado[]
+  createdAt        DateTime @default(now())
+
+  @@index([userId, inicio])
 }
 
 model MemoriaIA {

@@ -89,6 +89,12 @@ interface Props {
   onDepois?: () => void;
 }
 
+/** "dezembro de 2026" para este mês (0) ou o próximo (1). */
+function nomeMes(adiante: number) {
+  const hoje = new Date();
+  return new Date(hoje.getFullYear(), hoje.getMonth() + adiante, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+}
+
 export default function FotografiaWizard({ modo, onConcluir, onDepois }: Props) {
   const catalogo = useCategorias();
   const [itens, setItens] = useState<ItemLocal[]>([]);
@@ -98,6 +104,10 @@ export default function FotografiaWizard({ modo, onConcluir, onDepois }: Props) 
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [historico, setHistorico] = useState<HistoricoPlanejamento | null>(null);
+  // já havia uma Fotografia: a mudança vale a partir deste mês ou do próximo, e os
+  // meses anteriores continuam comparando com a de antes
+  const [tinhaFotografia, setTinhaFotografia] = useState(false);
+  const [aPartirDe, setAPartirDe] = useState<"atual" | "proximo">("atual");
 
   // Histórico é opcional: se falhar, o wizard funciona como sem histórico
   useEffect(() => {
@@ -122,6 +132,7 @@ export default function FotografiaWizard({ modo, onConcluir, onDepois }: Props) 
       const json = await r.json();
       if (!ativo) return;
       setItens((json.itens as ItemPlanejado[]).map(deServidor));
+      setTinhaFotografia(json.itens.length > 0);
       setMargem(String(json.margemPercentual ?? 20));
       setCarregando(false);
     }
@@ -162,7 +173,7 @@ export default function FotografiaWizard({ modo, onConcluir, onDepois }: Props) 
     const r = await fetch("/api/planejamento", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itens: itensValidos, margemPercentual: numero(margem), concluir }),
+      body: JSON.stringify({ itens: itensValidos, margemPercentual: numero(margem), concluir, aPartirDe }),
     });
     setSalvando(false);
     if (!r.ok) {
@@ -194,6 +205,19 @@ export default function FotografiaWizard({ modo, onConcluir, onDepois }: Props) 
           </button>
         ))}
       </div>
+
+      {modo === "pagina" && tinhaFotografia && (
+        <div className="px-6 sm:px-8 py-3 border-b border-slate-100 bg-blue-50/50 text-sm flex items-center gap-x-3 gap-y-1 flex-wrap" data-fotografia="inicio">
+          <label htmlFor="a-partir-de" className="text-slate-700 font-medium">Mudanças valem a partir de</label>
+          <select id="a-partir-de" value={aPartirDe} onChange={(e) => setAPartirDe(e.target.value as "atual" | "proximo")}>
+            <option value="atual">{nomeMes(0)} (este mês)</option>
+            <option value="proximo">{nomeMes(1)} (próximo mês)</option>
+          </select>
+          <span className="text-xs text-slate-500 basis-full">
+            Os meses antes disso continuam comparando com a Fotografia que valia na época, no Planejado × Realizado.
+          </span>
+        </div>
+      )}
 
       <div className="p-6 sm:p-8">
         <h2 className="text-xl font-bold text-slate-800">{atual.titulo}</h2>

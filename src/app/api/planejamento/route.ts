@@ -2,12 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSessionUserId } from "@/lib/session";
-import { dadosDoUsuario, escopoDoUsuario } from "@/lib/tenant";
+import { escopoDoUsuario } from "@/lib/tenant";
 import { categoriaSchema, lerCorpo, textoCurto, validar } from "@/lib/validacao";
 import { GRUPOS, PERIODICIDADES, totaisMensais, type ItemPlanejado } from "@/lib/planejamento";
 import { categoriasForaDoCatalogo } from "@/lib/categorias-usuario";
-
-const MARGEM_PADRAO = 20;
+import { MARGEM_PADRAO, salvarFotografia } from "@/lib/fotografia-dados";
 
 const itemSchema = z
   .object({
@@ -42,6 +41,8 @@ const fotografiaSchema = z.object({
   itens: z.array(itemSchema).max(200),
   margemPercentual: z.number().min(0).max(100).default(MARGEM_PADRAO),
   concluir: z.boolean().default(false),
+  // mês em que a mudança começa a valer; os anteriores seguem com a Fotografia de antes
+  aPartirDe: z.enum(["atual", "proximo"]).default("atual"),
 });
 
 async function carregarFotografia(userId: string) {
@@ -57,6 +58,7 @@ async function carregarFotografia(userId: string) {
     itens,
     margemPercentual,
     fotografiaConcluidaEm: perfil?.fotografiaConcluidaEm ?? null,
+    fotografiaInicio: perfil?.fotografiaInicio ?? null,
     totais: totaisMensais(itens as ItemPlanejado[], margemPercentual),
   };
 }
@@ -68,7 +70,8 @@ export async function GET() {
   return NextResponse.json(await carregarFotografia(userId));
 }
 
-// Substitui a fotografia inteira: o wizard sempre envia o conjunto completo.
+// Substitui a fotografia inteira: o wizard sempre envia o conjunto completo. A
+// anterior fica guardada para os meses antes da mudança (fotografia-dados.ts).
 export async function PUT(req: NextRequest) {
   const userId = await getSessionUserId();
   if (!userId) return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
@@ -77,21 +80,7 @@ export async function PUT(req: NextRequest) {
   if (!v.ok) return v.resposta;
   const fora = await categoriasForaDoCatalogo(userId, v.dados.itens.map((i) => i.categoria)); // só as categorias do usuário
   if (fora) return fora;
-  const { itens, margemPercentual, concluir } = v.dados;
-
-  const concluidaEm = concluir ? new Date() : undefined;
-
-  await prisma.$transaction([
-    prisma.planejamentoItem.deleteMany({ where: escopoDoUsuario(userId) }),
-    prisma.planejamentoItem.createMany({
-      data: itens.map((item, ordem) => dadosDoUsuario(userId, { ...item, ordem })),
-    }),
-    prisma.userProfile.upsert({
-      where: escopoDoUsuario(userId),
-      create: dadosDoUsuario(userId, { margemPercentual, fotografiaConcluidaEm: concluidaEm ?? null }),
-      update: { margemPercentual, ...(concluidaEm ? { fotografiaConcluidaEm: concluidaEm } : {}) },
-    }),
-  ]);
+  await salvarFotografia(userId, v.dados);
 
   return NextResponse.json(await carregarFotografia(userId));
 }
