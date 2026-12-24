@@ -475,7 +475,8 @@ function regras(d: string, categoriaOriginal: string, tipo: string): string {
   if (d.includes("bolsaki")) return "Mensalidades e Cursos";
   // 99 na fatura do C6 vem sem o "99*": "POP 13AGO 17H41MIN"
   if (/^pop \d{1,2}[a-z]{3} \d{1,2}h\d{2}min/.test(d)) return "Transporte por App";
-  if (d.includes("uber") || d.includes("99 ride") || d.startsWith("99* pop") || d.startsWith("99*pop") || d.includes("99app") || d.includes("99 tecnologia"))
+  // 99: "99* POP", "99*POP", e no débito/crédito do C6 "99 POP 11Dez 17h13min SP BRA"
+  if (d.includes("uber") || d.includes("99 ride") || /^99 ?\* ?pop\b|^99 pop\b/.test(d) || d.includes("99app") || d.includes("99 tecnologia"))
     return "Transporte por App";
   if (
     d.includes("estacio") || // o nome vem cortado: "ANCAR NORDESTE ESTACIO"

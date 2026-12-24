@@ -579,6 +579,9 @@ describe("categorização: chave do estabelecimento, histórico e regras", () =>
     const { mapearCategoria } = await import("../categorias");
     const casos: [string, string][] = [
       ["POP 13AGO 17H41MIN", "Transporte por App"],
+      ["99 POP 11Dez 17h13min  SP            BRA", "Transporte por App"],
+      ["99* POP 15DEZ", "Transporte por App"],
+      ["99*POP 15DEZ", "Transporte por App"],
       ["PARKFOR IMPRENSA       FORTALEZA     BRA", "Estacionamento"],
       ["MP *NONREPARK          FORTALEZA     BRA", "Estacionamento"],
       ["ANCAR NORDESTE ESTACIO FORTALEZA     BRA", "Estacionamento"],
